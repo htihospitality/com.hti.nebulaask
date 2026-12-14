@@ -63,7 +63,7 @@
                 (is (schema= {(s/eq email)
                               [{:from    su/Email
                                 :to      (s/eq [email])
-                                :subject (s/eq (format "We've Noticed a New Metabase Login, %s" first-name))
+                                :subject (s/eq (format "We've Noticed a New %s Login, %s" (public-settings/application-name) first-name))
                                 :body    [(s/one {:type    (s/eq "text/html; charset=utf-8")
                                                   :content s/Str}
                                                  "HTML body")]}]}
@@ -73,10 +73,10 @@
                   (testing (format "\nMessage = %s" (pr-str message))
                     (is (string? message))
                     (when (string? message)
-                      (doseq [expected-str [(format "We've noticed a new login on your <a href=\"%s\">Metabase</a> account."
-                                                    site-url)
-                                            (format "We noticed a login on your <a href=\"%s\">Metabase</a> account from a new device."
-                                                    site-url)
+                      (doseq [expected-str [(format "We've noticed a new login on your <a href=\"%s\">%s</a> account."
+                                                    site-url (public-settings/application-name))
+                                            (format "We noticed a login on your <a href=\"%s\">%s</a> account from a new device."
+                                                    site-url (public-settings/application-name))
                                             "Browser (Chrome/Windows) - San Francisco, California, United States"
                                             ;; `format-human-readable` has slightly different output on different JVMs
                                             (u.date/format-human-readable #t "2021-04-02T15:52:00-07:00[US/Pacific]")]]
