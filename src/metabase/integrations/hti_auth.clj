@@ -2,13 +2,13 @@
   (:require [clojure.string :as str]
             [clojure.tools.logging :as log]
             [metabase.api.common :as api]
+            [metabase.models.permissions-group :as perms-group]
             [metabase.models.user :as user :refer [User]]
             [metabase.plugins.classloader :as classloader]
             [metabase.util :as u]
             [metabase.util.i18n :refer [deferred-tru trs tru]]
             [schema.core :as s]
-            [toucan.db :as db]
-            [metabase.models.permissions-group :as perms-group])
+            [toucan.db :as db])
   (:import (com.hti.auth.server2 HtiAuth)))
 
 ;; Load EE implementation if available
@@ -30,7 +30,7 @@
 
 (defn- autocreate-user-allowed-for-email? [email]
   (boolean
-   (when-let [domains "hti-systems.co.za"]
+   (let [domains "hti-systems.co.za"]
      (some
       (partial u/email-in-domain? email)
       (str/split domains #"\s*,\s*")))))
