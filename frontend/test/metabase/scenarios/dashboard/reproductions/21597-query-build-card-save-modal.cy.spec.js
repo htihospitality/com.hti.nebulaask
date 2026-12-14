@@ -3,10 +3,14 @@ import {
   popover,
   modal,
   openNativeEditor,
-} from "__support__/e2e/cypress";
+} from "__support__/e2e/helpers";
+
+import { SAMPLE_DATABASE } from "__support__/e2e/cypress_sample_database";
 
 const databaseName = "Sample Database";
 const databaseCopyName = `${databaseName} copy`;
+
+const { PRODUCTS } = SAMPLE_DATABASE;
 
 describe("display the relevant error message in save question modal (metabase#21597)", () => {
   beforeEach(() => {
@@ -29,24 +33,19 @@ describe("display the relevant error message in save question modal (metabase#21
 
     // Second DB (copy)
     cy.visit("/");
-    cy.get(".Nav .Icon-gear").click();
+    cy.icon("gear").click();
     cy.findByText("Admin settings").click();
     cy.findByText("Databases").click();
     cy.findByText("Add database").click();
 
-    cy.get(".Form-field")
-      .findByTestId("select-button")
-      .first()
-      .click();
+    cy.get(".Form-field").findByTestId("select-button").first().click();
     cy.findByText("H2").click();
     cy.get(`input[name="name"]`).type(databaseCopyName);
     cy.get(`input[name="details.db"]`).type(
       "./resources/sample-database.db;USER=GUEST;PASSWORD=guest",
     );
 
-    cy.button("Save")
-      .should("not.be.disabled")
-      .click();
+    cy.button("Save").should("not.be.disabled").click();
 
     cy.wait("@createDatabase");
     cy.findByText("We're taking a look at your database!");
@@ -83,13 +82,11 @@ describe("display the relevant error message in save question modal (metabase#21
     });
     cy.get(".NativeQueryEditor .Icon-play").click();
     cy.contains(
-      "Failed to fetch Field 4: Field does not exist, or belongs to a different Database.",
+      `Failed to fetch Field ${PRODUCTS.CATEGORY}: Field does not exist, or belongs to a different Database.`,
     );
 
     // Try to save the native query
-    cy.findByTestId("qb-header-action-panel")
-      .findByText("Save")
-      .click();
+    cy.findByTestId("qb-header-action-panel").findByText("Save").click();
     modal().within(() => {
       cy.findByPlaceholderText("What is the name of your card?").type(
         "The question name",
@@ -97,7 +94,7 @@ describe("display the relevant error message in save question modal (metabase#21
       cy.findByText("Save").click();
       cy.wait("@saveNativeQuestion");
       cy.findByText(
-        `Invalid Field Filter: Field 4 "PRODUCTS"."CATEGORY" belongs to Database 1 "${databaseName}", but the query is against Database 2 "${databaseCopyName}"`,
+        `Invalid Field Filter: Field ${PRODUCTS.CATEGORY} "PRODUCTS"."CATEGORY" belongs to Database 1 "${databaseName}", but the query is against Database 2 "${databaseCopyName}"`,
       );
     });
   });

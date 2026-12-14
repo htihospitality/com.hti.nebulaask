@@ -5,15 +5,29 @@
             [clojure.test :refer :all]
             [clojure.walk :as walk]
             [medley.core :as m]
+            [metabase.actions.test-util :as actions.test-util]
             [metabase.api.card-test :as api.card-test]
             [metabase.api.dashboard :as api.dashboard]
             [metabase.api.pivots :as api.pivots]
             [metabase.http-client :as client]
-            [metabase.models
-             :refer
-             [Card Collection Dashboard DashboardCard DashboardCardSeries Field FieldValues Pulse Revision Table User]]
+            [metabase.models :refer [Card
+                                     Collection
+                                     Dashboard
+                                     DashboardCard
+                                     DashboardCardSeries
+                                     DashboardEmitter
+                                     Database
+                                     Emitter
+                                     Field
+                                     FieldValues
+                                     Pulse
+                                     QueryAction
+                                     Revision
+                                     Table
+                                     User]]
             [metabase.models.dashboard-card :as dashboard-card]
             [metabase.models.dashboard-test :as dashboard-test]
+            [metabase.models.field-values :as field-values]
             [metabase.models.params.chain-filter-test :as chain-filter-test]
             [metabase.models.permissions :as perms]
             [metabase.models.permissions-group :as perms-group]
@@ -50,9 +64,10 @@
 (defn- user-details [user]
   (select-keys user [:common_name :date_joined :email :first_name :id :is_qbnewb :is_superuser :last_login :last_name]))
 
-(defn- dashcard-response [{:keys [card created_at updated_at] :as dashcard}]
+(defn- dashcard-response [{:keys [action_id card created_at updated_at] :as dashcard}]
   (-> (into {} dashcard)
       (dissoc :id :dashboard_id :card_id)
+      (cond-> (nil? action_id) (dissoc :action_id))
       (assoc :created_at (boolean created_at)
              :updated_at (boolean updated_at)
              :card       (-> (into {} card)
@@ -65,6 +80,7 @@
                  (dissoc :id)
                  (assoc :created_at (boolean created_at)
                         :updated_at (boolean updated_at))
+                 (update :entity_id boolean)
                  (update :collection_id boolean))]
     (cond-> dash
       (contains? dash :last-edit-info)
@@ -112,7 +128,8 @@
     (is (= {:errors {:name "value must be a non-blank string."}}
            (mt/user-http-request :rasta :post 400 "dashboard" {})))
 
-    (is (= {:errors {:parameters "value must be an array. Each value must be a map."}}
+    (is (= {:errors {:parameters (str "value may be nil, or if non-nil, value must be an array. "
+                                      "Each parameter must be a map with :id and :type keys")}}
            (mt/user-http-request :crowberto :post 400 "dashboard" {:name       "Test"
                                                                    :parameters "abc"})))))
 
@@ -125,6 +142,8 @@
    :description             nil
    :embedding_params        nil
    :enable_embedding        false
+   :entity_id               true
+   :is_app_page             false
    :made_public_by_id       nil
    :parameters              []
    :points_of_interest      nil
@@ -150,11 +169,13 @@
                      :created_at     true
                      :collection_id  true
                      :cache_ttl      1234
+                     :is_app_page    true
                      :last-edit-info {:timestamp true :id true :first_name "Rasta"
                                       :last_name "Toucan" :email "rasta@metabase.com"}})
                    (-> (mt/user-http-request :rasta :post 200 "dashboard" {:name          test-dashboard-name
                                                                            :parameters    [{:id "abc123", :name "test", :type "date"}]
                                                                            :cache_ttl     1234
+                                                                           :is_app_page   true
                                                                            :collection_id (u/the-id collection)})
                        dashboard-response)))
             (finally
@@ -197,8 +218,9 @@
     (testing "fetch a dashboard WITH a dashboard card on it"
       (mt/with-temp* [Dashboard     [{dashboard-id :id
                                       :as dashboard}    {:name "Test Dashboard"}]
-                      Card          [{card-id :id}      {:name "Dashboard Test Card"}]
-                      DashboardCard [_                  {:dashboard_id dashboard-id, :card_id card-id}]
+                      Card          [{card-id  :id
+                                      :as card}         {:name "Dashboard Test Card"}]
+                      DashboardCard [dashcard           {:dashboard_id dashboard-id, :card_id card-id}]
                       User          [{user-id :id}      {:first_name "Test" :last_name "User"
                                                          :email "test@example.com"}]
                       Revision      [_                  {:user_id user-id
@@ -216,7 +238,6 @@
                      :collection_id true
                      :collection_authority_level nil
                      :can_write     false
-                     :param_values  nil
                      :param_fields  nil
                      :last-edit-info {:timestamp true :id true :first_name "Test" :last_name "User" :email "test@example.com"}
                      :ordered_cards [{:sizeX                  2
@@ -226,6 +247,7 @@
                                       :collection_authority_level        nil
                                       :updated_at             true
                                       :created_at             true
+                                      :entity_id              (:entity_id dashcard)
                                       :parameter_mappings     []
                                       :visualization_settings {}
                                       :card                   (merge api.card-test/card-defaults-no-hydrate
@@ -233,7 +255,9 @@
                                                                       :creator_id             (mt/user->id :rasta)
                                                                       :collection_id          true
                                                                       :display                "table"
+                                                                      :entity_id              (:entity_id card)
                                                                       :visualization_settings {}
+                                                                      :is_write               false
                                                                       :result_metadata        nil})
                                       :series                 []}]})
                    (dashboard-response (mt/user-http-request :rasta :get 200 (format "dashboard/%d" dashboard-id)))))))))
@@ -243,8 +267,9 @@
                       Field         [{field-id :id display-name :display_name} {:table_id table-id}]
 
                       Dashboard     [{dashboard-id :id} {:name "Test Dashboard"}]
-                      Card          [{card-id :id}      {:name "Dashboard Test Card"}]
-                      DashboardCard [{dc-id :id}        {:dashboard_id       dashboard-id
+                      Card          [{card-id :id
+                                      :as card}         {:name "Dashboard Test Card"}]
+                      DashboardCard [dashcard           {:dashboard_id       dashboard-id
                                                          :card_id            card-id
                                                          :parameter_mappings [{:card_id      1
                                                                                :parameter_id "foo"
@@ -257,7 +282,6 @@
                            :collection_id true
                            :collection_authority_level nil
                            :can_write     false
-                           :param_values  nil
                            :param_fields  {field-id {:id               field-id
                                                      :table_id         table-id
                                                      :display_name     display-name
@@ -272,6 +296,7 @@
                                             :row                    0
                                             :updated_at             true
                                             :created_at             true
+                                            :entity_id              (:entity_id dashcard)
                                             :collection_authority_level nil
                                             :parameter_mappings     [{:card_id      1
                                                                       :parameter_id "foo"
@@ -281,15 +306,16 @@
                                                                            {:name                   "Dashboard Test Card"
                                                                             :creator_id             (mt/user->id :rasta)
                                                                             :collection_id          true
+                                                                            :entity_id              (:entity_id card)
                                                                             :display                "table"
                                                                             :query_type             nil
                                                                             :visualization_settings {}
+                                                                            :is_write               false
                                                                             :result_metadata        nil})
                                             :series                 []}]})
                    (dashboard-response (mt/user-http-request :rasta :get 200 (format "dashboard/%d" dashboard-id)))))))))
     (testing "fetch a dashboard from an official collection includes the collection type"
-      (mt/with-temp* [Dashboard     [{dashboard-id :id
-                                      :as dashboard}    {:name "Test Dashboard"}]
+      (mt/with-temp* [Dashboard     [{dashboard-id :id} {:name "Test Dashboard"}]
                       Card          [{card-id :id}      {:name "Dashboard Test Card"}]
                       DashboardCard [_                  {:dashboard_id dashboard-id, :card_id card-id}]]
         (with-dashboards-in-readable-collection [dashboard-id]
@@ -320,34 +346,21 @@
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (format "dashboard/%d" dashboard-id)))))))))
 
-(deftest param-values-test
-  (testing "Don't return `param_values` for Fields for which the current User has no data perms."
-    (mt/with-temp-copy-of-db
-      (perms/revoke-data-perms! (perms-group/all-users) (mt/id))
-      (perms/grant-permissions! (perms-group/all-users) (perms/table-read-path (Table (mt/id :venues))))
-      (mt/with-temp* [Dashboard     [{dashboard-id :id} {:name "Test Dashboard"}]
-                      Card          [{card-id :id}      {:name "Dashboard Test Card"}]
-                      DashboardCard [{_ :id}            {:dashboard_id       dashboard-id
-                                                         :card_id            card-id
-                                                         :parameter_mappings [{:card_id      card-id
-                                                                               :parameter_id "foo"
-                                                                               :target       [:dimension
-                                                                                              [:field (mt/id :venues :name) nil]]}
-                                                                              {:card_id      card-id
-                                                                               :parameter_id "bar"
-                                                                               :target       [:dimension
-                                                                                              [:field (mt/id :categories :name) nil]]}]}]]
-
-        (is (= {(mt/id :venues :name) {:values                ["20th Century Cafe"
-                                                               "25°"
-                                                               "33 Taps"]
-                                       :field_id              (mt/id :venues :name)
-                                       :human_readable_values []}}
-               (let [response (:param_values (mt/user-http-request :rasta :get 200 (str "dashboard/" dashboard-id)))]
-                 (into {} (for [[field-id m] response]
-                            [field-id (update m :values (partial take 3))])))))))))
-
-
+(deftest fetch-dashboard-emitter-test
+  (testing "GET /api/dashboard/:id"
+    (testing "Fetch dashboard with an emitter"
+      (mt/with-temp* [Dashboard [dashboard {:name "Test Dashboard"}]
+                      Card [write-card {:is_write true :name "Test Write Card"}]
+                      Emitter [{emitter-id :id} {:action_id (u/the-id (db/select-one-field :action_id QueryAction :card_id (u/the-id write-card)))}]]
+        (db/insert! DashboardEmitter {:emitter_id emitter-id
+                                      :dashboard_id (u/the-id dashboard)})
+        (testing "admin sees emitters"
+          (is (partial=
+               {:emitters [{:action {:type "query" :card {:name "Test Write Card"}}}]}
+               (dashboard-response (mt/user-http-request :crowberto :get 200 (format "dashboard/%d" (u/the-id dashboard)))))))
+        (testing "non-admin does not see emitters"
+          (is (nil?
+               (:emitters (dashboard-response (mt/user-http-request :rasta :get 200 (format "dashboard/%d" (u/the-id dashboard))))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                             PUT /api/dashboard/:id                                             |
@@ -361,13 +374,14 @@
           (is (= (merge dashboard-defaults {:name          "Test Dashboard"
                                             :creator_id    (mt/user->id :rasta)
                                             :collection_id true})
-                 (dashboard-response (Dashboard dashboard-id)))))
+                 (dashboard-response (db/select-one Dashboard :id dashboard-id)))))
 
         (testing "PUT response"
           (is (= (merge dashboard-defaults {:name           "My Cool Dashboard"
                                             :description    "Some awesome description"
                                             :creator_id     (mt/user->id :rasta)
                                             :cache_ttl      1234
+                                            :is_app_page    true
                                             :last-edit-info {:timestamp true     :id    true :first_name "Rasta"
                                                              :last_name "Toucan" :email "rasta@metabase.com"}
                                             :collection_id true})
@@ -376,6 +390,7 @@
                                         {:name        "My Cool Dashboard"
                                          :description "Some awesome description"
                                          :cache_ttl   1234
+                                         :is_app_page true
                                          ;; these things should fail to update
                                          :creator_id  (mt/user->id :trashbird)})))))
 
@@ -383,9 +398,10 @@
           (is (= (merge dashboard-defaults {:name          "My Cool Dashboard"
                                             :description   "Some awesome description"
                                             :cache_ttl     1234
+                                            :is_app_page   true
                                             :creator_id    (mt/user->id :rasta)
                                             :collection_id true})
-                 (dashboard-response (Dashboard dashboard-id)))))))))
+                 (dashboard-response (db/select-one Dashboard :id dashboard-id)))))))))
 
 (deftest update-dashboard-guide-columns-test
   (testing "PUT /api/dashboard/:id"
@@ -645,7 +661,7 @@
       (is (= nil
              (mt/user-http-request :rasta :delete 204 (format "dashboard/%d" dashboard-id))))
       (is (= nil
-             (Dashboard dashboard-id))))))
+             (db/select-one Dashboard :id dashboard-id))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                         POST /api/dashboard/:id/copy                                           |
@@ -654,52 +670,74 @@
 (deftest copy-dashboard-test
   (testing "POST /api/dashboard/:id/copy"
     (testing "A plain copy with nothing special"
-      (mt/with-temp Dashboard [{dashboard-id :id} {:name        "Test Dashboard"
-                                                   :description "A description"
-                                                   :creator_id  (mt/user->id :rasta)}]
-        (let [response (mt/user-http-request :rasta :post 200 (format "dashboard/%d/copy" dashboard-id))]
+      (mt/with-temp Dashboard [dashboard {:name        "Test Dashboard"
+                                          :description "A description"
+                                          :creator_id  (mt/user->id :rasta)
+                                          :is_app_page true}]
+        (let [response (mt/user-http-request :rasta :post 200 (format "dashboard/%d/copy" (:id dashboard)))]
           (try
             (is (= (merge
-                    dashboard-defaults
-                    {:name          "Test Dashboard"
-                     :description   "A description"
-                     :creator_id    (mt/user->id :rasta)
-                     :collection_id false})
+                     dashboard-defaults
+                     {:name          "Test Dashboard"
+                      :description   "A description"
+                      :creator_id    (mt/user->id :rasta)
+                      :is_app_page   true
+                      :collection_id false})
                    (dashboard-response response)))
+            (is (some? (:entity_id response)))
+            (is (not=  (:entity_id dashboard) (:entity_id response))
+                "The copy should have a new entity ID generated")
             (finally
               (db/delete! Dashboard :id (u/the-id response)))))))
 
     (testing "Ensure name / description / user set when copying"
-      (mt/with-temp Dashboard [{dashboard-id :id}  {:name        "Test Dashboard"
-                                                    :description "An old description"}]
-        (let [response (mt/user-http-request :crowberto :post 200 (format "dashboard/%d/copy" dashboard-id)
+      (mt/with-temp Dashboard [dashboard  {:name        "Test Dashboard"
+                                           :description "An old description"}]
+        (let [response (mt/user-http-request :crowberto :post 200 (format "dashboard/%d/copy" (:id dashboard))
                                              {:name        "Test Dashboard - Duplicate"
                                               :description "A new description"})]
           (try
             (is (= (merge
-                    dashboard-defaults
-                    {:name          "Test Dashboard - Duplicate"
-                     :description   "A new description"
-                     :creator_id    (mt/user->id :crowberto)
-                     :collection_id false})
+                     dashboard-defaults
+                     {:name          "Test Dashboard - Duplicate"
+                      :description   "A new description"
+                      :creator_id    (mt/user->id :crowberto)
+                      :collection_id false})
                    (dashboard-response response)))
+            (is (some? (:entity_id response)))
+            (is (not= (:entity_id dashboard) (:entity_id response))
+                "The copy should have a new entity ID generated")
             (finally
               (db/delete! Dashboard :id (u/the-id response)))))))))
 
 (deftest copy-dashboard-cards-test
   (testing "POST /api/dashboard/:id/copy"
-    (testing "Ensure dashboard cards are copied"
-      (mt/with-temp* [Dashboard     [{dashboard-id :id}  {:name "Test Dashboard"}]
+    (testing "Ensure dashboard cards and parameters are copied (#23685)"
+      (mt/with-temp* [Dashboard     [{dashboard-id :id}  {:name       "Test Dashboard"
+                                                          :parameters [{:name "Category ID"
+                                                                        :slug "category_id"
+                                                                        :id   "_CATEGORY_ID_"
+                                                                        :type :category}]}]
                       Card          [{card-id :id}]
                       Card          [{card-id2 :id}]
-                      DashboardCard [{dashcard-id :id} {:dashboard_id dashboard-id, :card_id card-id}]
-                      DashboardCard [{dashcard-id :id} {:dashboard_id dashboard-id, :card_id card-id2}]]
+                      DashboardCard [{dashcard-id :id} {:dashboard_id       dashboard-id,
+                                                        :card_id            card-id
+                                                        :parameter_mappings [{:parameter_id "random-id"
+                                                                              :card_id      card-id
+                                                                              :target       [:dimension [:field (mt/id :venues :name) nil]]}]}]
+                      DashboardCard [_ {:dashboard_id dashboard-id, :card_id card-id2}]]
         (let [copy-id (u/the-id (mt/user-http-request :rasta :post 200 (format "dashboard/%d/copy" dashboard-id)))]
           (try
             (is (= 2
                    (count (db/select-ids DashboardCard, :dashboard_id copy-id))))
-            (finally
-              (db/delete! Dashboard :id copy-id))))))))
+            (is (= [{:name "Category ID" :slug "category_id" :id "_CATEGORY_ID_" :type :category}]
+                   (db/select-one-field :parameters Dashboard :id copy-id)))
+            (is (= [{:parameter_id "random-id"
+                     :card_id      card-id
+                     :target       [:dimension [:field (mt/id :venues :name) nil]]}]
+                   (db/select-one-field :parameter_mappings DashboardCard :id dashcard-id)))
+           (finally
+             (db/delete! Dashboard :id copy-id))))))))
 
 (deftest copy-dashboard-into-correct-collection-test
   (testing "POST /api/dashboard/:id/copy"
@@ -733,7 +771,7 @@
                 :col                    4
                 :row                    4
                 :series                 []
-                :parameter_mappings     [{:card-id 123, :hash "abc", :target "foo"}]
+                :parameter_mappings     [{:parameter_id "abc" :card_id 123, :hash "abc", :target "foo"}]
                 :visualization_settings {}
                 :created_at             true
                 :updated_at             true}
@@ -741,16 +779,19 @@
                                          {:cardId                 card-id
                                           :row                    4
                                           :col                    4
-                                          :parameter_mappings     [{:card-id 123, :hash "abc", :target "foo"}]
+                                          :parameter_mappings     [{:parameter_id "abc"
+                                                                    :card_id 123
+                                                                    :hash "abc"
+                                                                    :target "foo"}]
                                           :visualization_settings {}})
-                   (dissoc :id :dashboard_id :card_id)
+                   (dissoc :id :dashboard_id :action_id :card_id :entity_id)
                    (update :created_at boolean)
                    (update :updated_at boolean))))
         (is (= [{:sizeX                  2
                  :sizeY                  2
                  :col                    4
                  :row                    4
-                 :parameter_mappings     [{:card-id 123, :hash "abc", :target "foo"}]
+                 :parameter_mappings     [{:parameter_id "abc", :card_id 123, :hash "abc", :target "foo"}]
                  :visualization_settings {}}]
                (map (partial into {})
                     (db/select [DashboardCard :sizeX :sizeY :col :row :parameter_mappings :visualization_settings]
@@ -819,7 +860,7 @@
   (testing "POST /api/dashboard/:id/cards"
     (testing "Should check current user's data permissions for the `parameter_mapping`"
       (do-with-add-card-parameter-mapping-permissions-fixtures
-       (fn [{:keys [card-id dashboard-id mappings add-card! dashcards]}]
+       (fn [{:keys [card-id mappings add-card! dashcards]}]
          (is (schema= {:message  (s/eq "You must have data permissions to add a parameter referencing the Table \"VENUES\".")
                        s/Keyword s/Any}
                 (add-card! 403)))
@@ -895,6 +936,18 @@
                   (update-mappings! 200)))
            (is (= new-mappings
                   (db/select-one-field :parameter_mappings DashboardCard :dashboard_id dashboard-id, :card_id card-id)))))))))
+
+(deftest disallow-adding-is-write-card-to-dashboard-test
+  (testing "PUT /api/dashboard/:id/cards"
+    (testing "Disallow adding a QueryAction is_write Card to a Dashboard (#22846)"
+      (mt/with-temp* [Dashboard [{dashboard-id :id}]
+                      Card      [{card-id :id} {:is_write true}]]
+        (is (= "You cannot add an is_write Card to a Dashboard."
+               (mt/user-http-request :crowberto :post 400
+                                     (format "dashboard/%d/cards" dashboard-id)
+                                     {:cardId card-id
+                                      :row    0
+                                      :col    0})))))))
 
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -1186,7 +1239,7 @@
   (testing "GET /api/dashboard/embeddable"
     (testing "Test that we can fetch a list of embeddable-accessible dashboards"
       (mt/with-temporary-setting-values [enable-embedding true]
-        (mt/with-temp Dashboard [dashboard {:enable_embedding true}]
+        (mt/with-temp Dashboard [_ {:enable_embedding true}]
           (is (= [{:name true, :id true}]
                  (for [dash (mt/user-http-request :crowberto :get 200 "dashboard/embeddable")]
                    (m/map-vals boolean (select-keys dash [:name :id]))))))))))
@@ -1392,19 +1445,21 @@
                          query)
                     query-params))
 
-(deftest chain-filter-test
+(deftest dashboard-chain-filter-test
   (testing "GET /api/dashboard/:id/params/:param-key/values"
     (with-chain-filter-fixtures [{:keys [dashboard param-keys]}]
       (testing "Show me names of categories"
-        (is (= ["African" "American" "Artisan"]
-               (take 3 (mt/user-http-request :rasta :get 200 (chain-filter-values-url
-                                                              (:id dashboard)
-                                                              (:category-name param-keys)))))))
+        (is (= {:values          ["African" "American" "Artisan"]
+                :has_more_values false}
+               (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 (chain-filter-values-url
+                                                                                         (:id dashboard)
+                                                                                         (:category-name param-keys)))))))
       (let-url [url (chain-filter-values-url dashboard (:category-name param-keys)
                                              (:price param-keys) 4)]
         (testing "\nShow me names of categories that have expensive venues (price = 4)"
-          (is (= ["Japanese" "Steakhouse"]
-                 (take 3 (mt/user-http-request :rasta :get 200 url))))))
+          (is (= {:values          ["Japanese" "Steakhouse"]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url))))))
       ;; this is the format the frontend passes multiple values in (pass the parameter multiple times), and our
       ;; middleware does the right thing and converts the values to a vector
       (let-url [url (chain-filter-values-url dashboard (:category-name param-keys)
@@ -1412,8 +1467,9 @@
                                              (:price param-keys) 4)]
         (testing "\nmultiple values"
           (testing "Show me names of categories that have (somewhat) expensive venues (price = 3 *or* 4)"
-            (is (= ["American" "Asian" "BBQ"]
-                   (take 3 (mt/user-http-request :rasta :get 200 url))))))))
+            (is (= {:values          ["American" "Asian" "BBQ"]
+                    :has_more_values false}
+                   (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url))))))))
     (testing "Should require perms for the Dashboard"
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp Collection [collection]
@@ -1425,20 +1481,25 @@
 
     (testing "Should work if Dashboard has multiple mappings for a single param"
       (with-chain-filter-fixtures [{:keys [dashboard card dashcard param-keys]}]
-        (mt/with-temp* [Card          [card-2 (dissoc card :id)]
-                        DashboardCard [dashcard-2 (-> dashcard
-                                                      (dissoc :id :card_id)
-                                                      (assoc  :card_id (:id card-2)))]]
-          (is (= ["African" "American" "Artisan"]
-                 (take 3 (mt/user-http-request :rasta :get 200 (chain-filter-values-url
-                                                                (:id dashboard)
-                                                                (:category-name param-keys)))))))))
+        (mt/with-temp* [Card          [card-2 (dissoc card :id :entity_id)]
+                        DashboardCard [_dashcard-2 (-> dashcard
+                                                       (dissoc :id :card_id :entity_id)
+                                                       (assoc  :card_id (:id card-2)))]]
+          (is (= {:values          ["African" "American" "Artisan"]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 (chain-filter-values-url
+                                                                                           (:id dashboard)
+                                                                                           (:category-name param-keys)))))))))
     (testing "should check perms for the Fields in question"
       (mt/with-temp-copy-of-db
         (with-chain-filter-fixtures [{:keys [dashboard param-keys]}]
           (perms/revoke-data-perms! (perms-group/all-users) (mt/id))
-          (is (= "You don't have permissions to do that."
-                 (mt/user-http-request :rasta :get 403 (chain-filter-values-url (:id dashboard) (:category-name param-keys))))))))))
+          ;; HACK: we currently 403 on chain-filter calls that require running a MBQL
+          ;; but 200 on calls that we could just use the cache.
+          ;; It's not ideal and we definitely need to have a consistent behavior
+          (with-redefs [field-values/field-should-have-field-values? (fn [_] false)]
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request :rasta :get 403 (chain-filter-values-url (:id dashboard) (:category-name param-keys)))))))))))
 
 (deftest chain-filter-search-test
   (testing "GET /api/dashboard/:id/params/:param-key/search/:query"
@@ -1446,13 +1507,15 @@
       (let [url (chain-filter-search-url dashboard (:category-name param-keys) "bar")]
         (testing (str "\n" url)
           (testing "\nShow me names of categories that include 'bar' (case-insensitive)"
-            (is (= ["Bar" "Gay Bar" "Juice Bar"]
-                   (take 3 (mt/user-http-request :rasta :get 200 url)))))))
+            (is (= {:values          ["Bar" "Gay Bar" "Juice Bar"]
+                    :has_more_values false}
+                   (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url)))))))
 
       (let-url [url (chain-filter-search-url dashboard (:category-name param-keys) "house" (:price param-keys) 4)]
         (testing "\nShow me names of categories that include 'house' that have expensive venues (price = 4)"
-          (is (= ["Steakhouse"]
-                 (take 3 (mt/user-http-request :rasta :get 200 url))))))
+          (is (= {:values          ["Steakhouse"]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url))))))
 
       (testing "Should require a non-empty query"
         (doseq [query [nil
@@ -1472,6 +1535,14 @@
                 (is (= "You don't have permissions to do that."
                        (mt/user-http-request :rasta :get 403 url)))))))))))
 
+(deftest chain-filter-not-found-test
+  (mt/with-temp Dashboard [{dashboard-id :id}]
+   (testing "GET /api/dashboard/:id/params/:param-key/values returns 400 if param not found"
+     (mt/user-http-request :rasta :get 400 (format "dashboard/%d/params/non-existing-param/values" dashboard-id)))
+
+   (testing "GET /api/dashboard/:id/params/:param-key/search/:query returns 400 if param not found"
+     (mt/user-http-request :rasta :get 400 (format "dashboard/%d/params/non-existing-param/search/bar" dashboard-id)))))
+
 (deftest chain-filter-invalid-parameters-test
   (testing "GET /api/dashboard/:id/params/:param-key/values"
     (testing "If some Dashboard parameters do not have valid Field IDs, we should ignore them"
@@ -1484,8 +1555,9 @@
                                 :card_id      (:id card)}])
         (testing "Since the _PRICE_ param is not mapped to a valid Field, it should get ignored"
           (let-url [url (chain-filter-values-url dashboard "_CATEGORY_NAME_" "_PRICE_" 4)]
-            (is (= ["African" "American" "Artisan"]
-                   (take 3 (mt/user-http-request :rasta :get 200 url))))))))))
+            (is (= {:values          ["African" "American" "Artisan"]
+                    :has_more_values false}
+                   (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url))))))))))
 
 (deftest chain-filter-human-readable-values-remapping-test
   (testing "Chain filtering for Fields that have Human-Readable values\n"
@@ -1493,12 +1565,14 @@
       (with-chain-filter-fixtures [{:keys [dashboard]}]
         (testing "GET /api/dashboard/:id/params/:param-key/values"
           (let-url [url (chain-filter-values-url dashboard "_CATEGORY_ID_" "_PRICE_" 4)]
-            (is (= [[40 "Japanese"]
-                    [67 "Steakhouse"]]
+            (is (= {:values          [[40 "Japanese"]
+                                      [67 "Steakhouse"]]
+                    :has_more_values false}
                    (mt/user-http-request :rasta :get 200 url)))))
         (testing "GET /api/dashboard/:id/params/:param-key/search/:query"
           (let-url [url (chain-filter-search-url dashboard "_CATEGORY_ID_" "house" "_PRICE_" 4)]
-            (is (= [[67 "Steakhouse"]]
+            (is (= {:values          [[67 "Steakhouse"]]
+                    :has_more_values false}
                    (mt/user-http-request :rasta :get 200 url)))))))))
 
 (deftest chain-filter-field-to-field-remapping-test
@@ -1506,25 +1580,29 @@
     (with-chain-filter-fixtures [{:keys [dashboard]}]
       (testing "GET /api/dashboard/:id/params/:param-key/values"
         (let-url [url (chain-filter-values-url dashboard "_ID_")]
-          (is (= [[29 "20th Century Cafe"]
-                  [ 8 "25°"]
-                  [93 "33 Taps"]]
-                 (take 3 (mt/user-http-request :rasta :get 200 url)))))
+          (is (= {:values          [[29 "20th Century Cafe"]
+                                    [ 8 "25°"]
+                                    [93 "33 Taps"]]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url)))))
         (let-url [url (chain-filter-values-url dashboard "_ID_" "_PRICE_" 4)]
-          (is (= [[55 "Dal Rae Restaurant"]
-                  [61 "Lawry's The Prime Rib"]
-                  [16 "Pacific Dining Car - Santa Monica"]]
-                 (take 3 (mt/user-http-request :rasta :get 200 url))))))
+          (is (= {:values          [[55 "Dal Rae Restaurant"]
+                                    [61 "Lawry's The Prime Rib"]
+                                    [16 "Pacific Dining Car - Santa Monica"]]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url))))))
 
       (testing "GET /api/dashboard/:id/params/:param-key/search/:query"
         (let-url [url (chain-filter-search-url dashboard "_ID_" "fish")]
-          (is (= [[90 "Señor Fish"]]
-                 (take 3 (mt/user-http-request :rasta :get 200 url)))))
+          (is (= {:values          [[90 "Señor Fish"]]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url)))))
         (let-url [url (chain-filter-search-url dashboard "_ID_" "sushi" "_PRICE_" 4)]
-          (is (= [[77 "Sushi Nakazawa"]
-                  [79 "Sushi Yasuda"]
-                  [81 "Tanoshi Sushi & Sake Bar"]]
-                 (take 3 (mt/user-http-request :rasta :get 200 url)))))))))
+          (is (= {:values          [[77 "Sushi Nakazawa"]
+                                    [79 "Sushi Yasuda"]
+                                    [81 "Tanoshi Sushi & Sake Bar"]]
+                  :has_more_values false}
+                 (chain-filter-test/take-n-values 3 (mt/user-http-request :rasta :get 200 url)))))))))
 
 (deftest chain-filter-fk-field-to-field-remapping-test
   (testing "Chain filtering for Fields that have a FK Field -> Field remapping\n"
@@ -1532,12 +1610,14 @@
       (with-chain-filter-fixtures [{:keys [dashboard]}]
         (testing "GET /api/dashboard/:id/params/:param-key/values"
           (let-url [url (chain-filter-values-url dashboard "_CATEGORY_ID_" "_PRICE_" 4)]
-            (is (= [[40 "Japanese"]
-                    [67 "Steakhouse"]]
+            (is (= {:values          [[40 "Japanese"]
+                                      [67 "Steakhouse"]]
+                    :has_more_values false}
                    (mt/user-http-request :rasta :get 200 url)))))
         (testing "GET /api/dashboard/:id/params/:param-key/search/:query"
           (let-url [url (chain-filter-search-url dashboard "_CATEGORY_ID_" "house" "_PRICE_" 4)]
-            (is (= [[67 "Steakhouse"]]
+            (is (= {:values          [[67 "Steakhouse"]]
+                    :has_more_values false}
                    (mt/user-http-request :rasta :get 200 url)))))))))
 
 (deftest chain-filter-should-use-cached-field-values-test
@@ -1546,15 +1626,18 @@
       (with-chain-filter-fixtures [{:keys [dashboard]}]
         (testing "GET /api/dashboard/:id/params/:param-key/values"
           (let-url [url (chain-filter-values-url dashboard "_CATEGORY_NAME_")]
-            (is (= ["Bad" "Good"]
+            (is (= {:values          ["Bad" "Good"]
+                    :has_more_values false}
                    (mt/user-http-request :rasta :get 200 url))))
           (testing "Shouldn't use cached FieldValues if the request has any additional constraints"
             (let-url [url (chain-filter-values-url dashboard "_CATEGORY_NAME_" "_PRICE_" 4)]
-              (is (= ["Japanese" "Steakhouse"]
+              (is (= {:values          ["Japanese" "Steakhouse"]
+                      :has_more_values false}
                      (mt/user-http-request :rasta :get 200 url))))))
         (testing "GET /api/dashboard/:id/params/:param-key/search/:query"
           (let-url [url (chain-filter-search-url dashboard "_CATEGORY_NAME_" "ood")]
-            (is (= ["Good"]
+            (is (= {:values          ["Good"]
+                    :has_more_values false}
                    (mt/user-http-request :rasta :get 200 url)))))))))
 
 (deftest valid-filter-fields-test
@@ -1651,55 +1734,65 @@
                 (testing "Should return error if current User doesn't have query perms for the Card"
                   (mt/with-temp-vals-in-db Card card-id {:collection_id collection-id}
                     (is (= "You don't have permissions to do that."
-                           (mt/user-http-request :rasta :post 403 (url))))))))))))))
+                           (mt/user-http-request :rasta :post 403 (url)))))))))
+          (testing "with writable card"
+            (mt/with-temp*
+              [Database   [db    {:details (:details (mt/db)), :engine :h2}]
+               Card       [card  {:is_write true
+                                  :dataset_query
+                                  {:database (u/the-id db)
+                                   :type     :native
+                                   :native   {:query "delete from users;"}}}]]
+              (is (= "Write queries are only executable via the Actions API."
+                     (:message (mt/user-http-request :rasta :post 405 (url :card-id (:id card))))))))))))
 
-;; see also [[metabase.query-processor.dashboard-test]]
-(deftest dashboard-card-query-parameters-test
-  (testing "POST /api/dashboard/:dashboard-id/card/:card-id/query"
-    (with-chain-filter-fixtures [{{dashboard-id :id} :dashboard, {card-id :id} :card, {dashcard-id :id} :dashcard}]
-      (let [url (dashboard-card-query-url dashboard-id card-id dashcard-id)]
-        (testing "parameters"
-          (testing "Should respect valid parameters"
-            (is (schema= (dashboard-card-query-expected-results-schema :row-count 6)
-                         (mt/user-http-request :rasta :post 202 url
-                                               {:parameters [{:id    "_PRICE_"
-                                                              :value 4}]})))
-            (testing "New parameter types"
-              (testing :number/=
-                (is (schema= (dashboard-card-query-expected-results-schema :row-count 94)
-                             (mt/user-http-request :rasta :post 202 url
-                                                   {:parameters [{:id    "_PRICE_"
-                                                                  :type  :number/=
-                                                                  :value [1 2 3]}]}))))))
-          (testing "Should return error if parameter doesn't exist"
-            (is (= "Dashboard does not have a parameter with ID \"_THIS_PARAMETER_DOES_NOT_EXIST_\"."
-                   (mt/user-http-request :rasta :post 400 url
-                                         {:parameters [{:id    "_THIS_PARAMETER_DOES_NOT_EXIST_"
-                                                        :value 3}]}))))
-          (testing "Should return sensible error message for invalid parameter input"
-            (is (= {:errors {:parameters (str "value may be nil, or if non-nil, value must be an array. "
-                                              "Each value must be a parameter map with an 'id' key")}}
-                   (mt/user-http-request :rasta :post 400 url
-                                         {:parameters {"_PRICE_" 3}}))))
-          (testing "Should ignore parameters that are valid for the Dashboard but not part of this Card (no mapping)"
-            (testing "Sanity check"
+  ;; see also [[metabase.query-processor.dashboard-test]]
+  (deftest dashboard-card-query-parameters-test
+    (testing "POST /api/dashboard/:dashboard-id/card/:card-id/query"
+      (with-chain-filter-fixtures [{{dashboard-id :id} :dashboard, {card-id :id} :card, {dashcard-id :id} :dashcard}]
+        (let [url (dashboard-card-query-url dashboard-id card-id dashcard-id)]
+          (testing "parameters"
+            (testing "Should respect valid parameters"
               (is (schema= (dashboard-card-query-expected-results-schema :row-count 6)
                            (mt/user-http-request :rasta :post 202 url
                                                  {:parameters [{:id    "_PRICE_"
-                                                                :value 4}]}))))
-            (mt/with-temp-vals-in-db DashboardCard dashcard-id {:parameter_mappings []}
-              (is (schema= (dashboard-card-query-expected-results-schema :row-count 100)
-                           (mt/user-http-request :rasta :post 202 url
-                                                 {:parameters [{:id    "_PRICE_"
-                                                                :value 4}]})))))
+                                                                :value 4}]})))
+              (testing "New parameter types"
+                (testing :number/=
+                  (is (schema= (dashboard-card-query-expected-results-schema :row-count 94)
+                               (mt/user-http-request :rasta :post 202 url
+                                                     {:parameters [{:id    "_PRICE_"
+                                                                    :type  :number/=
+                                                                    :value [1 2 3]}]}))))))
+            (testing "Should return error if parameter doesn't exist"
+              (is (= "Dashboard does not have a parameter with ID \"_THIS_PARAMETER_DOES_NOT_EXIST_\"."
+                     (mt/user-http-request :rasta :post 400 url
+                                           {:parameters [{:id    "_THIS_PARAMETER_DOES_NOT_EXIST_"
+                                                          :value 3}]}))))
+            (testing "Should return sensible error message for invalid parameter input"
+              (is (= {:errors {:parameters (str "value may be nil, or if non-nil, value must be an array. "
+                                                "Each value must be a parameter map with an 'id' key")}}
+                     (mt/user-http-request :rasta :post 400 url
+                                           {:parameters {"_PRICE_" 3}}))))
+            (testing "Should ignore parameters that are valid for the Dashboard but not part of this Card (no mapping)"
+              (testing "Sanity check"
+                (is (schema= (dashboard-card-query-expected-results-schema :row-count 6)
+                             (mt/user-http-request :rasta :post 202 url
+                                                   {:parameters [{:id    "_PRICE_"
+                                                                  :value 4}]}))))
+              (mt/with-temp-vals-in-db DashboardCard dashcard-id {:parameter_mappings []}
+                (is (schema= (dashboard-card-query-expected-results-schema :row-count 100)
+                             (mt/user-http-request :rasta :post 202 url
+                                                   {:parameters [{:id    "_PRICE_"
+                                                                  :value 4}]})))))
 
-          ;; don't let people try to be sneaky and get around our validation by passing in a different `:target`
-          (testing "Should ignore incorrect `:target` passed in to API endpoint"
-            (is (schema= (dashboard-card-query-expected-results-schema :row-count 6)
-                         (mt/user-http-request :rasta :post 202 url
-                                               {:parameters [{:id     "_PRICE_"
-                                                              :target [:dimension [:field (mt/id :venues :id) nil]]
-                                                              :value  4}]})))))))))
+            ;; don't let people try to be sneaky and get around our validation by passing in a different `:target`
+            (testing "Should ignore incorrect `:target` passed in to API endpoint"
+              (is (schema= (dashboard-card-query-expected-results-schema :row-count 6)
+                           (mt/user-http-request :rasta :post 202 url
+                                                 {:parameters [{:id     "_PRICE_"
+                                                                :target [:dimension [:field (mt/id :venues :id) nil]]
+                                                                :value  4}]}))))))))))
 
 (defn- parse-export-format-results [^bytes results export-format]
   (with-open [is (java.io.ByteArrayInputStream. results)]
@@ -1719,7 +1812,17 @@
                                           {:request-options {:as :byte-array}}
                                           :parameters (json/generate-string [{:id    "_PRICE_"
                                                                               :value 4}]))
-                    export-format)))))))))
+                    export-format))))))
+      (testing "with writable card"
+        (mt/with-temp*
+          [Database   [db    {:details (:details (mt/db)), :engine :h2}]
+           Card       [card  {:is_write true
+                              :dataset_query
+                              {:database (u/the-id db)
+                               :type     :native
+                               :native   {:query "delete from users;"}}}]]
+          (is (= "Write queries are only executable via the Actions API."
+                 (:message (mt/user-http-request :rasta :post 405 (str (dashboard-card-query-url dashboard-id (:id card) dashcard-id) "/csv"))))))))))
 
 (defn- dashcard-pivot-query-endpoint [dashboard-id card-id dashcard-id]
   (format "dashboard/pivot/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id))
@@ -1732,12 +1835,139 @@
                         Card          [{card-id :id} (api.pivots/pivot-card)]
                         DashboardCard [{dashcard-id :id} {:dashboard_id dashboard-id, :card_id card-id}]]
           (let [result (mt/user-http-request :rasta :post 202 (dashcard-pivot-query-endpoint dashboard-id card-id dashcard-id))
-                  rows   (mt/rows result)]
-              (is (= 1144 (:row_count result)))
-              (is (= "completed" (:status result)))
-              (is (= 6 (count (get-in result [:data :cols]))))
-              (is (= 1144 (count rows)))
+                rows   (mt/rows result)]
+            (is (= 1144 (:row_count result)))
+            (is (= "completed" (:status result)))
+            (is (= 6 (count (get-in result [:data :cols]))))
+            (is (= 1144 (count rows)))
+            (is (= ["AK" "Affiliate" "Doohickey" 0 18 81] (first rows)))
+            (is (= ["MS" "Organic" "Gizmo" 0 16 42] (nth rows 445)))
+            (is (= [nil nil nil 7 18760 69540] (last rows))))
+          (testing "with writable card"
+            (mt/with-temp*
+              [Card       [card (assoc (api.pivots/pivot-card)
+                                       :is_write true)]]
+              (is (= "Write queries are only executable via the Actions API."
+                     (:message (mt/user-http-request :rasta :post 405 (dashcard-pivot-query-endpoint dashboard-id (:id card) dashcard-id))))))))))))
 
-              (is (= ["AK" "Affiliate" "Doohickey" 0 18 81] (first rows)))
-              (is (= ["MS" "Organic" "Gizmo" 0 16 42] (nth rows 445)))
-              (is (= [nil nil nil 7 18760 69540] (last rows)))))))))
+(deftest dashcard-action-create-update-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :actions)
+    (actions.test-util/with-actions-test-data-and-actions-enabled
+      (actions.test-util/with-action [{:keys [action-id]} {}]
+        (testing "Creating dashcard with action"
+          (mt/with-temp* [Dashboard [{dashboard-id :id}]]
+            (is (partial= {:action_id action-id}
+                          (mt/user-http-request :crowberto :post 200 (format "dashboard/%s/cards" dashboard-id)
+                                                {:sizeX 1 :sizeY 1 :row 1 :col 1 :action_id action-id})))
+            (is (partial= {:ordered_cards [{:action_id action-id}]}
+                          (mt/user-http-request :crowberto :get 200 (format "dashboard/%s" dashboard-id))))))
+        (testing "Updating dashcard action"
+          (mt/with-temp* [Dashboard [{dashboard-id :id}]
+                          DashboardCard [dashcard {:dashboard_id dashboard-id}]]
+            (is (partial= {:status "ok"}
+                          (mt/user-http-request :crowberto :put 200 (format "dashboard/%s/cards" dashboard-id)
+                                                {:cards [(assoc dashcard :action_id action-id)]})))
+            (is (partial= {:ordered_cards [{:action_id action-id}]}
+                          (mt/user-http-request :crowberto :get 200 (format "dashboard/%s" dashboard-id))))))))))
+
+(deftest dashcard-query-action-execution-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :actions)
+    (actions.test-util/with-actions-test-data-and-actions-enabled
+      (actions.test-util/with-action [{:keys [action-id]} {}]
+        (testing "Executing dashcard with action"
+          (mt/with-temp* [Dashboard [{dashboard-id :id}]
+                          DashboardCard [{dashcard-id :id} {:dashboard_id dashboard-id
+                                                            :action_id action-id
+                                                            :parameter_mappings [{:parameter_id "my_id"
+                                                                                  :target [:variable [:template-tag "id"]]}]}]]
+            (let [execute-path (format "dashboard/%s/dashcard/%s/action/%s/execute"
+                                       dashboard-id
+                                       dashcard-id
+                                       action-id)]
+              (is (partial= {:rows-affected 1}
+                            (mt/user-http-request :crowberto :post 200 execute-path
+                                                  {:parameters [{:id "my_id" :type "id" :value 1}]})))
+              (is (= [1 "Bird Shop"]
+                     (mt/first-row
+                       (mt/run-mbql-query categories {:filter [:= $id 1]}))))
+              (testing "Should affect 0 rows if id is out of range"
+                (is (= {:rows-affected 0}
+                       (mt/user-http-request :crowberto :post 200 execute-path
+                                             {:parameters [{:id "my_id" :type  :number/= :value Integer/MAX_VALUE}]}))))
+              (testing "Should 404 if bad dashcard-id"
+                (is (= "Not found."
+                       (mt/user-http-request :crowberto :post 404 (format "dashboard/%d/dashcard/%s/action/%s/execute"
+                                                                          dashboard-id
+                                                                          Integer/MAX_VALUE
+                                                                          action-id)
+                                             {}))))
+              (testing "Missing parameter should fail gracefully"
+                (is (partial= {:message "Error executing Action: Error building query parameter map: Error determining value for parameter \"id\": You'll need to pick a value for 'ID' before this query can run."}
+                              (mt/user-http-request :crowberto :post 500 execute-path
+                                                    {:parameters []}))))
+              (testing "Sending an invalid number should fail gracefully"
+
+                (is (partial= {:message "Error executing Action: Error building query parameter map: Error determining value for parameter \"id\": Unparseable number: \"BAD\""}
+                              (mt/user-http-request :crowberto :post 500 execute-path
+                                                    {:parameters [{:id "my_id" :type :number/= :value "BAD"}]})))))))))))
+
+(deftest dashcard-http-action-execution-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :actions)
+    (actions.test-util/with-actions-test-data-and-actions-enabled
+      (actions.test-util/with-action [{:keys [action-id]} {:type :http}]
+        (testing "Executing dashcard with action"
+          (mt/with-temp* [Dashboard [{dashboard-id :id}]
+                          DashboardCard [{dashcard-id :id} {:dashboard_id dashboard-id
+                                                            :action_id action-id
+                                                            :parameter_mappings [{:parameter_id "my_id"
+                                                                                  :target [:template-tag "id"]}
+                                                                                 {:parameter_id "my_fail"
+                                                                                  :target [:template-tag "fail"]}]}]]
+            (let [execute-path (format "dashboard/%s/dashcard/%s/action/%s/execute"
+                                       dashboard-id
+                                       dashcard-id
+                                       action-id)]
+              (testing "Should be able to execute an emitter"
+                (is (= {:the_parameter 1}
+                       (mt/user-http-request :crowberto :post 200 execute-path
+                                             {:parameters [{:id "my_id" :type :number/= :value 1}]}))))
+              (testing "Should handle errors"
+                (is (= {:remote-status 400}
+                       (mt/user-http-request :crowberto :post 400 execute-path
+                                             {:parameters [{:id "my_id" :type :number/= :value 1}
+                                                           {:id "my_fail" :type :text :value "true"}]}))))
+              (testing "Extra parameter should fail gracefully"
+                (is (partial= {:message "No parameter mapping found for parameter \"extra\". Found: #{\"my_id\" \"my_fail\"}"}
+                              (mt/user-http-request :crowberto :post 400 execute-path
+                                                    {:parameters [{:id "extra" :type :number/= :value 1}]}))))
+              (testing "Missing parameter should fail gracefully"
+                (is (partial= {:message "Problem building request: Cannot call the service: missing required parameters: #{\"id\"}"}
+                              (mt/user-http-request :crowberto :post 500 execute-path
+                                                    {:parameters []}))))
+              (testing "Sending an invalid number should fail gracefully"
+                (is (str/starts-with? (:message (mt/user-http-request :crowberto :post 500 execute-path
+                                                                      {:parameters [{:id "my_id" :type :number/= :value "BAD"}]}))
+                                      "Problem building request:"))))))))))
+
+(deftest dashcard-action-execution-auth-test
+  (actions.test-util/with-actions-test-data
+    (actions.test-util/with-action [{:keys [action-id]} {}]
+      (testing "Executing dashcard with action"
+        (mt/with-temp* [Dashboard [{dashboard-id :id}]
+                        DashboardCard [{dashcard-id :id} {:dashboard_id dashboard-id
+                                                          :action_id action-id
+                                                          :parameter_mappings [{:parameter_id "my_id"
+                                                                                :target [:variable [:template-tag "id"]]}]}]]
+          (let [execute-path (format "dashboard/%s/dashcard/%s/action/%s/execute"
+                                     dashboard-id
+                                     dashcard-id
+                                     action-id)]
+            (testing "Without actions enabled"
+              (is (= "Actions are not enabled."
+                     (mt/user-http-request :crowberto :post 400 execute-path
+                                           {:parameters [{:id "my_id" :type :number/= :value 1}]}))))
+            (testing "Without admin"
+              (actions.test-util/with-actions-enabled
+                (is (= "You don't have permissions to do that."
+                       (mt/user-http-request :rasta :post 403 execute-path
+                                             {:parameters [{:id "my_id" :type :number/= :value 1}]})))))))))))

@@ -63,35 +63,35 @@
     ;; because the locale is normalized before saving (metabase#15657, metabase#16654)
     [(normalized-locale-string locale-name) (.getDisplayName (locale locale-name))]))
 
-(defn translate-site-locale
+(defn- translate-site-locale
   "Translate a string with the System locale."
-  [format-string & args]
-  (let [translated (apply translate (site-locale) format-string args)]
+  [format-string args pluralization-opts]
+  (let [translated (translate (site-locale) format-string args pluralization-opts)]
     (log/tracef "Translated %s for site locale %s -> %s"
                 (pr-str format-string) (pr-str (site-locale-string)) (pr-str translated))
     translated))
 
-(defn translate-user-locale
+(defn- translate-user-locale
   "Translate a string with the current User's locale."
-  [format-string & args]
-  (let [translated (apply translate (user-locale) format-string args)]
+  [format-string args pluralization-opts]
+  (let [translated (translate (user-locale) format-string args pluralization-opts)]
     (log/tracef "Translating %s for user locale %s (site locale %s) -> %s"
                 (pr-str format-string) (pr-str (user-locale-string))
                 (pr-str (site-locale-string)) (pr-str translated))
     translated))
 
-(p.types/defrecord+ UserLocalizedString [format-string args]
+(p.types/defrecord+ UserLocalizedString [format-string args pluralization-opts]
   Object
   (toString [_]
-    (apply translate-user-locale format-string args))
+    (translate-user-locale format-string args pluralization-opts))
   schema.core.Schema
   (explain [this]
     (str this)))
 
-(p.types/defrecord+ SiteLocalizedString [format-string args]
+(p.types/defrecord+ SiteLocalizedString [format-string args pluralization-opts]
   Object
   (toString [_]
-    (apply translate-site-locale format-string args))
+    (translate-site-locale format-string args pluralization-opts))
   s/Schema
   (explain [this]
     (str this)))
@@ -110,12 +110,20 @@
   "Schema for user and system localized string instances"
   (s/cond-pre UserLocalizedString SiteLocalizedString))
 
+(defn- valid-str-form?
+ [str-form]
+ (and
+  (= (first str-form) 'str)
+  (every? string? (rest str-form))))
+
 (defn- validate-number-of-args
   "Make sure the right number of args were passed to `trs`/`tru` and related forms during macro expansion."
-  [format-string args]
-  (assert (string? format-string)
-          "The first arg to (deferred-)trs/tru must be a String! `gettext` does not eval Clojure files.")
-  (let [message-format             (MessageFormat. format-string)
+  [format-string-or-str args]
+  (let [format-string              (cond
+                                     (string? format-string-or-str) format-string-or-str
+                                     (valid-str-form? format-string-or-str) (apply str (rest format-string-or-str))
+                                     :else (assert false "The first arg to (deferred-)trs/tru must be a String or a valid `str` form with String arguments!"))
+        message-format             (MessageFormat. format-string)
         ;; number of {n} placeholders in format string including any you may have skipped. e.g. "{0} {2}" -> 3
         expected-num-args-by-index (count (.getFormatsByArgumentIndex message-format))
         ;; number of {n} placeholders in format string *not* including ones you make have skipped. e.g. "{0} {2}" -> 2
@@ -133,19 +141,27 @@
 (defmacro deferred-tru
   "Similar to `tru` but creates a `UserLocalizedString` instance so that conversion to the correct locale can be delayed
   until it is needed. The user locale comes from the browser, so conversion to the localized string needs to be 'late
-  bound' and only occur when the user's locale is in scope. Calling `str` on the results of this invocation will
-  lookup the translated version of the string."
-  [format-string & args]
-  (validate-number-of-args format-string args)
-  `(UserLocalizedString. ~format-string ~(vec args)))
+  bound' and only occur when the user's locale is in scope.
+
+  The first argument can be a format string, or a valid `str` form with all string arguments. The latter can be used to
+  split a long string over multiple lines.
+
+  Calling `str` on the results of this invocation will lookup the translated version of the string."
+  [format-string-or-str & args]
+  (validate-number-of-args format-string-or-str args)
+  `(UserLocalizedString. ~format-string-or-str ~(vec args) {}))
 
 (defmacro deferred-trs
   "Similar to `trs` but creates a `SiteLocalizedString` instance so that conversion to the correct locale can be
   delayed until it is needed. This is needed as the system locale from the JVM can be overridden/changed by a setting.
+
+  The first argument can be a format string, or a valid `str` form with all string arguments. The latter can be used to
+  split a long string over multiple lines.
+
   Calling `str` on the results of this invocation will lookup the translated version of the string."
   [format-string & args]
   (validate-number-of-args format-string args)
-  `(SiteLocalizedString. ~format-string ~(vec args)))
+  `(SiteLocalizedString. ~format-string ~(vec args) {}))
 
 (def ^String ^{:arglists '([& args])} str*
   "Ensures that `trs`/`tru` isn't called prematurely, during compilation."
@@ -156,17 +172,79 @@
 
 (defmacro tru
   "Applies `str` to `deferred-tru`'s expansion.
+
+  The first argument can be a format string, or a valid `str` form with all string arguments. The latter can be used to
+  split a long string over multiple lines.
+
   Prefer this over `deferred-tru`. Use `deferred-tru` only in code executed at compile time, or where `str` is manually
   applied to the result."
-  [format-string & args]
-  `(str* (deferred-tru ~format-string ~@args)))
+  [format-string-or-str & args]
+  `(str* (deferred-tru ~format-string-or-str ~@args)))
 
 (defmacro trs
   "Applies `str` to `deferred-trs`'s expansion.
+
+  The first argument can be a format string, or a valid `str` form with all string arguments. The latter can be used to
+  split a long string over multiple lines.
+
   Prefer this over `deferred-trs`. Use `deferred-trs` only in code executed at compile time, or where `str` is manually
   applied to the result."
-  [format-string & args]
-  `(str* (deferred-trs ~format-string ~@args)))
+  [format-string-or-str & args]
+  `(str* (deferred-trs ~format-string-or-str ~@args)))
+
+(defn- validate-n
+  "Make sure that `trsn`/`trun` and related forms have valid format strings, with most one placeholder (for n)"
+  [format-string format-string-pl]
+  (assert (and (string? format-string) (string? format-string-pl))
+          "The first and second args to (deferred-)trsn/trun must be Strings!")
+  (let [validate (fn [format-string]
+                   (let [message-format    (MessageFormat. format-string)
+                         ;; number of {n} placeholders in format string including any you may have skipped. e.g. "{0} {2}" -> 3
+                         num-args-by-index (count (.getFormatsByArgumentIndex message-format))
+                         ;; number of {n} placeholders in format string *not* including ones you make have skipped. e.g. "{0} {2}" -> 2
+                         num-args          (count (.getFormats message-format))]
+                     (assert (and (<= num-args-by-index 1) (<= num-args 1))
+                             (format "(deferred-)trsn/trun only supports a single {0} placeholder for the value `n`"))))]
+    (validate format-string)
+    (validate format-string-pl)))
+
+(defmacro deferred-trun
+  "Similar to `deferred-tru` but chooses the appropriate singular or plural form based on the value of `n`.
+
+  The first argument should be the singular form; the second argument should be the plural form, and the third argument
+  should be `n`. `n` can be interpolated into the translated string using the `{0}` placeholder syntax, but no
+  additional placeholders are supported."
+  [format-string format-string-pl n]
+  (validate-n format-string format-string-pl)
+  `(UserLocalizedString. ~format-string ~[n] ~{:n n :format-string-pl format-string-pl}))
+
+(defmacro trun
+  "Similar to `tru` but chooses the appropriate singular or plural form based on the value of `n`.
+
+  The first argument should be the singular form; the second argument should be the plural form, and the third argument
+  should be `n`. `n` can be interpolated into the translated string using the `{0}` placeholder syntax, but no
+  additional placeholders are supported."
+  [format-string format-string-pl n]
+  `(str* (deferred-trun ~format-string ~format-string-pl ~n)))
+
+(defmacro deferred-trsn
+  "Similar to `deferred-trs` but chooses the appropriate singular or plural form based on the value of `n`.
+
+  The first argument should be the singular form; the second argument should be the plural form, and the third argument
+  should be `n`. `n` can be interpolated into the translated string using the `{0}` placeholder syntax, but no
+  additional placeholders are supported."
+  [format-string format-string-pl n]
+  (validate-n format-string format-string-pl)
+  `(SiteLocalizedString. ~format-string ~[n] ~{:n n :format-string-pl format-string-pl}))
+
+(defmacro trsn
+  "Similar to `trs` but chooses the appropriate singular or plural form based on the value of `n`.
+
+  The first argument should be the singular form; the second argument should be the plural form, and the third argument
+  should be `n`. `n` can be interpolated into the translated string using the `{0}` placeholder syntax, but no
+  additional placeholders are supported."
+  [format-string format-string-pl n]
+  `(str* (deferred-trsn ~format-string ~format-string-pl ~n)))
 
 ;; TODO - I seriously doubt whether these are still actually needed now that `tru` and `trs` generate forms wrapped in
 ;; `str` by default

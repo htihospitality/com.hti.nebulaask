@@ -18,15 +18,29 @@ echo "Starting update and upgrade"
 apt update
 apt ugrade -Y
 
+echo "install curl"
+apt-get install -y curl
+echo "Curl version "
+curl --version
+
 echo "Installing Node"
-apt install -y nodejs npm
+curl -fsSL https://deb.nodesource.com/setup_16.x | bash -
+apt install -y nodejs
+echo "Node Version"
+node -v
 
 echo "Installing Yarn"
-npm install yarn --global --force
+npm install -y yarn --global --force
 echo "Yarn Version"
 yarn -v
 #echo "Running Yarn"
 #yarn
+
+echo "is pip3 installed?"
+apt install -y python3-pip
+pip3 install numpy
+pip3 show numpy
+
 
 
 echo "Starting build"

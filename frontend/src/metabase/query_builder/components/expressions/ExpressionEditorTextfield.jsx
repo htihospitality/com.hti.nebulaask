@@ -25,8 +25,6 @@ import {
 
 import ExpressionMode from "./ExpressionMode";
 
-import "./expressions.css";
-
 import * as ace from "ace-builds/src-noconflict/ace";
 
 ace.config.set("basePath", "/assets/ui/");
@@ -43,8 +41,7 @@ const ErrorMessage = ({ error }) => {
   );
 };
 
-@ExplicitSize()
-export default class ExpressionEditorTextfield extends React.Component {
+class ExpressionEditorTextfield extends React.Component {
   constructor() {
     super();
     this.input = React.createRef();
@@ -462,3 +459,5 @@ export default class ExpressionEditorTextfield extends React.Component {
     );
   }
 }
+
+export default ExplicitSize()(ExpressionEditorTextfield);

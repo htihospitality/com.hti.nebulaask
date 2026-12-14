@@ -1,37 +1,34 @@
 import React, { useCallback } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
-import { BookmarksType, Collection, User } from "metabase-types/api";
-
-import Link from "metabase/core/components/Link";
 import { IconProps } from "metabase/components/Icon";
 import { Tree } from "metabase/components/tree";
 import TippyPopoverWithTrigger from "metabase/components/PopoverWithTrigger/TippyPopoverWithTrigger";
-
-import ProfileLink from "metabase/nav/components/ProfileLink";
 
 import {
   getCollectionIcon,
   PERSONAL_COLLECTIONS,
 } from "metabase/entities/collections";
-import { IFRAMED, isSmallScreen } from "metabase/lib/dom";
+import { getDataAppIcon } from "metabase/entities/data-apps";
+import { isSmallScreen } from "metabase/lib/dom";
 import * as Urls from "metabase/lib/urls";
+
+import type { Bookmark, Collection, DataApp, User } from "metabase-types/api";
 
 import { SelectedItem } from "./types";
 import BookmarkList from "./BookmarkList";
 import { SidebarCollectionLink, SidebarLink } from "./SidebarItems";
 import {
   AddYourOwnDataLink,
-  BrowseLink,
-  CollectionsMoreIconContainer,
-  CollectionsMoreIcon,
   CollectionMenuList,
-  HomePageLink,
-  ProfileLinkContainer,
+  CollectionsMoreIcon,
+  CollectionsMoreIconContainer,
+  PaddedSidebarLink,
   SidebarContentRoot,
   SidebarHeading,
-  SidebarSection,
   SidebarHeadingWrapper,
+  SidebarSection,
 } from "./MainNavbar.styled";
 
 interface CollectionTreeItem extends Collection {
@@ -40,13 +37,15 @@ interface CollectionTreeItem extends Collection {
 }
 
 type Props = {
+  isAdmin: boolean;
   isOpen: boolean;
   currentUser: User;
-  bookmarks: BookmarksType;
+  bookmarks: Bookmark[];
   hasDataAccess: boolean;
   hasOwnDatabase: boolean;
   collections: CollectionTreeItem[];
-  selectedItem: SelectedItem;
+  dataApps: DataApp[];
+  selectedItems: SelectedItem[];
   handleCloseNavbar: () => void;
   handleLogout: () => void;
   handleCreateNewCollection: () => void;
@@ -65,21 +64,25 @@ const ARCHIVE_URL = "/archive";
 const ADD_YOUR_OWN_DATA_URL = "/admin/databases/create";
 
 function MainNavbarView({
-  isOpen,
+  isAdmin,
   currentUser,
   bookmarks,
   collections,
+  dataApps,
   hasOwnDatabase,
-  selectedItem,
+  selectedItems,
   hasDataAccess,
   reorderBookmarks,
   handleCreateNewCollection,
   handleCloseNavbar,
-  handleLogout,
 }: Props) {
-  const isNonEntityLinkSelected = selectedItem.type === "non-entity";
-  const isCollectionSelected =
-    selectedItem.type === "collection" && selectedItem.id !== "users";
+  const {
+    card: cardItem,
+    collection: collectionItem,
+    dashboard: dashboardItem,
+    "data-app": dataAppItem,
+    "non-entity": nonEntityItem,
+  } = _.indexBy(selectedItems, item => item.type);
 
   const onItemSelect = useCallback(() => {
     if (isSmallScreen()) {
@@ -92,14 +95,14 @@ function MainNavbarView({
       <div>
         <SidebarSection>
           <ul>
-            <HomePageLink
-              isSelected={isNonEntityLinkSelected && selectedItem.url === "/"}
+            <PaddedSidebarLink
+              isSelected={nonEntityItem?.url === "/"}
               icon="home"
               onClick={onItemSelect}
               url="/"
             >
               {t`Home`}
-            </HomePageLink>
+            </PaddedSidebarLink>
           </ul>
         </SidebarSection>
 
@@ -108,7 +111,7 @@ function MainNavbarView({
             <BookmarkList
               bookmarks={bookmarks}
               selectedItem={
-                selectedItem.type !== "non-entity" ? selectedItem : undefined
+                cardItem ?? dashboardItem ?? dataAppItem ?? collectionItem
               }
               onSelect={onItemSelect}
               reorderBookmarks={reorderBookmarks}
@@ -123,57 +126,65 @@ function MainNavbarView({
           />
           <Tree
             data={collections}
-            selectedId={isCollectionSelected ? selectedItem.id : undefined}
+            selectedId={collectionItem?.id}
             onSelect={onItemSelect}
             TreeNode={SidebarCollectionLink}
             role="tree"
           />
         </SidebarSection>
-        <ul>
-          {hasDataAccess && !IFRAMED && (
-            <SidebarSection>
-              <SidebarHeadingWrapper>
-                <SidebarHeading>{t`Data`}</SidebarHeading>
-              </SidebarHeadingWrapper>
-              <BrowseLink
+
+        {dataApps.length > 0 && (
+          <SidebarSection>
+            <SidebarHeadingWrapper>
+              <SidebarHeading>{t`Apps`}</SidebarHeading>
+            </SidebarHeadingWrapper>
+            <ul>
+              {dataApps.map(app => (
+                <PaddedSidebarLink
+                  key={`app-${app.id}`}
+                  icon={getDataAppIcon(app)}
+                  url={Urls.dataApp(app, { mode: "preview" })}
+                  isSelected={dataAppItem?.id === app.id}
+                >
+                  {app.collection.name}
+                </PaddedSidebarLink>
+              ))}
+            </ul>
+          </SidebarSection>
+        )}
+
+        {hasDataAccess && (
+          <SidebarSection>
+            <SidebarHeadingWrapper>
+              <SidebarHeading>{t`Data`}</SidebarHeading>
+            </SidebarHeadingWrapper>
+            <ul>
+              <PaddedSidebarLink
                 icon="database"
                 url={BROWSE_URL}
-                isSelected={
-                  isNonEntityLinkSelected &&
-                  selectedItem.url.startsWith(BROWSE_URL)
-                }
+                isSelected={nonEntityItem?.url?.startsWith(BROWSE_URL)}
                 onClick={onItemSelect}
                 data-metabase-event="NavBar;Data Browse"
               >
                 {t`Browse data`}
-              </BrowseLink>
-              {!hasOwnDatabase && (
+              </PaddedSidebarLink>
+              {!hasOwnDatabase && isAdmin && (
                 <AddYourOwnDataLink
                   icon="add"
                   url={ADD_YOUR_OWN_DATA_URL}
-                  isSelected={
-                    isNonEntityLinkSelected &&
-                    selectedItem.url.startsWith(ADD_YOUR_OWN_DATA_URL)
-                  }
+                  isSelected={nonEntityItem?.url?.startsWith(
+                    ADD_YOUR_OWN_DATA_URL,
+                  )}
                   onClick={onItemSelect}
                   data-metabase-event="NavBar;Add your own data"
                 >
                   {t`Add your own data`}
                 </AddYourOwnDataLink>
               )}
-            </SidebarSection>
-          )}
-        </ul>
+            </ul>
+          </SidebarSection>
+        )}
       </div>
-      {!IFRAMED && (
-        <ProfileLinkContainer isOpen={isOpen}>
-          <ProfileLink
-            user={currentUser}
-            handleCloseNavbar={onItemSelect}
-            handleLogout={handleLogout}
-          />
-        </ProfileLinkContainer>
-      )}
     </SidebarContentRoot>
   );
 }

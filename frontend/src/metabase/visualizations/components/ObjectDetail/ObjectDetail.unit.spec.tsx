@@ -60,6 +60,7 @@ describe("Object Detail", () => {
         settings={{
           column: () => null,
         }}
+        hasRelationships={false}
         onVisualizationClick={() => null}
         visualizationIsClickable={() => false}
         tableForeignKeys={[]}
@@ -79,6 +80,9 @@ describe("Object Detail", () => {
         question={
           {
             displayName: () => "Product",
+            database: () => ({
+              getPlainObject: () => ({}),
+            }),
           } as any
         }
         table={

@@ -5,8 +5,10 @@
             [flatland.ordered.map :as ordered-map]
             [honeysql.core :as hsql]
             [honeysql.helpers :as hh]
+            [medley.core :as m]
             [metabase.api.common :as api]
             [metabase.db :as mdb]
+            [metabase.models :refer [Database]]
             [metabase.models.bookmark :refer [CardBookmark CollectionBookmark DashboardBookmark]]
             [metabase.models.collection :as collection :refer [Collection]]
             [metabase.models.interface :as mi]
@@ -144,7 +146,7 @@
   missing from `entity-columns` but found in `all-search-columns`."
   [model :- SearchableModel]
   (let [entity-columns                (search-config/columns-for-model model)
-        column-alias->honeysql-clause (u/key-by ->column-alias entity-columns)
+        column-alias->honeysql-clause (m/index-by ->column-alias entity-columns)
         cols-or-nils                  (canonical-columns model column-alias->honeysql-clause)]
     cols-or-nils))
 
@@ -181,19 +183,26 @@
   (str "%" s "%"))
 
 (defn- search-string-clause
-  [query searchable-columns]
+  [model query searchable-columns]
   (when query
     (into [:or]
           (for [column searchable-columns
                 token (scoring/tokenize (scoring/normalize query))]
-            [:like
-             (hsql/call :lower column)
-             (wildcard-match token)]))))
+            (if (and (= model "card") (= column (hsql/qualify (model->alias model) :dataset_query)))
+              [:and
+               [:= (hsql/qualify (model->alias model) :query_type) "native"]
+               [:like
+                (hsql/call :lower column)
+                (wildcard-match token)]]
+              [:like
+               (hsql/call :lower column)
+               (wildcard-match token)])))))
 
 (s/defn ^:private base-where-clause-for-model :- [(s/one (s/enum :and :=) "type") s/Any]
   [model :- SearchableModel, {:keys [search-string archived?]} :- SearchContext]
   (let [archived-clause (archived-where-clause model archived?)
-        search-clause   (search-string-clause search-string
+        search-clause   (search-string-clause model
+                                              search-string
                                               (map (partial hsql/qualify (model->alias model))
                                                    (search-config/searchable-columns-for-model model)))]
     (if search-clause
@@ -364,11 +373,15 @@
 
 (defmethod check-permissions-for-model :metric
   [{:keys [id]}]
-  (-> id Metric mi/can-read?))
+  (-> (db/select-one Metric :id id) mi/can-read?))
 
 (defmethod check-permissions-for-model :segment
   [{:keys [id]}]
-  (-> id Segment mi/can-read?))
+  (-> (db/select-one Segment :id id) mi/can-read?))
+
+(defmethod check-permissions-for-model :database
+  [{:keys [id]}]
+  (-> (db/select-one Database :id id) mi/can-read?))
 
 (defn- query-model-set
   "Queries all models with respect to query for one result, to see if we get a result or not"
@@ -414,27 +427,27 @@
                              (map #(update % :bookmark bit->boolean))
                              (map #(update % :archived bit->boolean))
                              (map (partial scoring/score-and-result (:search-string search-ctx)))
-                             (filter some?))
+                             (filter #(pos? (:score %))))
           total-results     (scoring/top-results reducible-results xf)]
       ;; We get to do this slicing and dicing with the result data because
       ;; the pagination of search is for UI improvement, not for performance.
       ;; We intend for the cardinality of the search results to be below the default max before this slicing occurs
-      {:total             (count total-results)
-       :data              (cond->> total-results
-                            (some?     (:offset-int search-ctx)) (drop (:offset-int search-ctx))
-                            (some?     (:limit-int search-ctx)) (take (:limit-int search-ctx)))
-       :available_models  (query-model-set search-ctx)
-       :limit             (:limit-int search-ctx)
-       :offset            (:offset-int search-ctx)
-       :table_db_id       (:table-db-id search-ctx)
-       :models            (:models search-ctx)})))
+      {:total            (count total-results)
+       :data             (cond->> total-results
+                           (some?     (:offset-int search-ctx)) (drop (:offset-int search-ctx))
+                           (some?     (:limit-int search-ctx)) (take (:limit-int search-ctx)))
+       :available_models (query-model-set search-ctx)
+       :limit            (:limit-int search-ctx)
+       :offset           (:offset-int search-ctx)
+       :table_db_id      (:table-db-id search-ctx)
+       :models           (:models search-ctx)})))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                    Endpoint                                                    |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 ; This is basically a union type. defendpoint splits the string if it only gets one
-(def ^:private models-schema (s/conditional #(vector? %) [su/NonBlankString] :else su/NonBlankString))
+(def ^:private models-schema (s/conditional vector? [su/NonBlankString] :else su/NonBlankString))
 
 (s/defn ^:private search-context :- SearchContext
   [search-string :-   (s/maybe su/NonBlankString),

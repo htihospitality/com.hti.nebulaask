@@ -9,7 +9,7 @@ import PulsesListSidebar from "metabase/sharing/components/PulsesListSidebar";
 import {
   AddEditSlackSidebar,
   AddEditEmailSidebar,
-} from "metabase/sharing/components/AddEditSidebar";
+} from "metabase/sharing/components/AddEditSidebar/AddEditSidebar";
 import LoadingAndErrorWrapper from "metabase/components/LoadingAndErrorWrapper";
 import Sidebar from "metabase/dashboard/components/Sidebar";
 import Pulses from "metabase/entities/pulses";
@@ -105,13 +105,7 @@ const mapDispatchToProps = {
   testPulse,
 };
 
-@Pulses.loadList({
-  query: (state, { dashboard }) => ({ dashboard_id: dashboard.id }),
-  loadingAndErrorWrapper: false,
-})
-@User.loadList({ loadingAndErrorWrapper: false })
-@connect(mapStateToProps, mapDispatchToProps)
-class SharingSidebar extends React.Component {
+class SharingSidebarInner extends React.Component {
   state = {
     editingMode: "list-pulses",
     // use this to know where to go "back" to
@@ -128,7 +122,7 @@ class SharingSidebar extends React.Component {
     saveEditingPulse: PropTypes.func.isRequired,
     testPulse: PropTypes.func.isRequired,
     updateEditingPulse: PropTypes.func.isRequired,
-    pulses: PropTypes.array.isRequired,
+    pulses: PropTypes.array,
     onCancel: PropTypes.func.isRequired,
     setPulseArchived: PropTypes.func.isRequired,
     users: PropTypes.array,
@@ -257,14 +251,8 @@ class SharingSidebar extends React.Component {
 
   render() {
     const { editingMode } = this.state;
-    const {
-      pulse,
-      pulses,
-      formInput,
-      testPulse,
-      users,
-      dashboard,
-    } = this.props;
+    const { pulse, pulses, formInput, testPulse, users, dashboard } =
+      this.props;
 
     const isLoading = !pulses || !users || !pulse || !formInput?.channels;
 
@@ -412,5 +400,14 @@ class SharingSidebar extends React.Component {
     return <Sidebar />;
   }
 }
+
+const SharingSidebar = _.compose(
+  Pulses.loadList({
+    query: (state, { dashboard }) => ({ dashboard_id: dashboard.id }),
+    loadingAndErrorWrapper: false,
+  }),
+  User.loadList({ loadingAndErrorWrapper: false }),
+  connect(mapStateToProps, mapDispatchToProps),
+)(SharingSidebarInner);
 
 export default SharingSidebar;

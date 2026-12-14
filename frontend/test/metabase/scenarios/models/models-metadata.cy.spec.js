@@ -1,16 +1,13 @@
 import {
   restore,
-  sidebar,
+  rightSidebar,
   visualize,
   visitDashboard,
   popover,
-} from "__support__/e2e/cypress";
-
-import {
-  openDetailsSidebar,
-  startQuestionFromModel,
-} from "./helpers/e2e-models-helpers";
-
+  openQuestionActions,
+  questionInfoButton,
+} from "__support__/e2e/helpers";
+import { startQuestionFromModel } from "./helpers/e2e-models-helpers";
 import {
   openColumnOptions,
   renameColumn,
@@ -18,6 +15,9 @@ import {
   mapColumnTo,
   setModelMetadata,
 } from "./helpers/e2e-models-metadata-helpers";
+import { SAMPLE_DATABASE } from "__support__/e2e/cypress_sample_database";
+
+const { PEOPLE, PRODUCTS, PRODUCTS_ID, REVIEWS } = SAMPLE_DATABASE;
 
 describe("scenarios > models metadata", () => {
   beforeEach(() => {
@@ -35,11 +35,10 @@ describe("scenarios > models metadata", () => {
 
     cy.visit("/model/1");
 
-    openDetailsSidebar();
+    openQuestionActions();
 
-    sidebar().within(() => {
-      cy.findByTestId("tooltip-component-wrapper").realHover();
-      cy.findByText("89%");
+    popover().within(() => {
+      cy.findByTextEnsureVisible("89%").trigger("mouseenter");
     });
 
     cy.findByText(
@@ -49,7 +48,7 @@ describe("scenarios > models metadata", () => {
       "Adding metadata makes it easier for your team to explore this data.",
     );
 
-    cy.findByText("Customize metadata").click();
+    cy.findByText("Edit metadata").click();
 
     cy.wait(["@cardQuery", "@cardQuery"]);
     cy.url().should("include", "/metadata");
@@ -79,11 +78,10 @@ describe("scenarios > models metadata", () => {
       { visitQuestion: true },
     );
 
-    openDetailsSidebar();
+    openQuestionActions();
 
-    sidebar().within(() => {
-      cy.findByTestId("tooltip-component-wrapper").realHover();
-      cy.findByText("37%");
+    popover().within(() => {
+      cy.findByTextEnsureVisible("37%").trigger("mouseenter");
     });
 
     cy.findByText(
@@ -93,7 +91,7 @@ describe("scenarios > models metadata", () => {
       "Adding metadata makes it easier for your team to explore this data.",
     );
 
-    cy.findByText("Customize metadata").click();
+    cy.findByText("Edit metadata").click();
 
     cy.wait(["@cardQuery", "@cardQuery"]);
     cy.url().should("include", "/metadata");
@@ -138,8 +136,9 @@ describe("scenarios > models metadata", () => {
     // Revision 1
     cy.findByText("Subtotal ($)");
     cy.findByText("Tax ($)").should("not.exist");
-    openDetailsSidebar();
-    cy.findByText("Customize metadata").click();
+
+    openQuestionActions();
+    cy.findByText("Edit metadata").click();
 
     cy.wait(["@cardQuery", "@cardQuery"]);
     cy.findByTextEnsureVisible("TAX");
@@ -154,13 +153,11 @@ describe("scenarios > models metadata", () => {
     cy.findByText("Tax ($)");
 
     cy.reload();
-    openDetailsSidebar();
+    questionInfoButton().click();
 
-    sidebar().within(() => {
-      cy.findByText("History").click();
-      cy.findAllByText("Revert")
-        .first()
-        .click();
+    rightSidebar().within(() => {
+      cy.findByText("History");
+      cy.findAllByTestId("question-revert-button").first().click();
     });
 
     cy.wait("@revert");
@@ -190,7 +187,7 @@ describe("scenarios > models metadata", () => {
               id: 11,
               display_name: "User ID",
               semantic_type: "type/FK",
-              fk_target_field_id: 30,
+              fk_target_field_id: PEOPLE.ID,
             };
           }
           if (field.display_name !== "QUANTITY") {
@@ -200,7 +197,7 @@ describe("scenarios > models metadata", () => {
             ...field,
             display_name: "Review ID",
             semantic_type: "type/FK",
-            fk_target_field_id: 36,
+            fk_target_field_id: REVIEWS.ID,
           };
         });
       });
@@ -218,11 +215,13 @@ describe("scenarios > models metadata", () => {
         drillFK({ id: 1 });
         cy.wait("@dataset");
         cy.findByTestId("object-detail").within(() => {
-          cy.findByText("1");
-          cy.findByText("Hudson Borer");
+          cy.findByText("68883"); // zip
+          cy.findAllByText("Hudson Borer");
         });
 
-        cy.go("back");
+        cy.go("back"); // close modal
+        cy.wait("@dataset");
+        cy.go("back"); // navigate away from drilled table
         cy.wait("@dataset");
 
         // Drill to Reviews table
@@ -230,8 +229,8 @@ describe("scenarios > models metadata", () => {
         drillFK({ id: 7 });
         cy.wait("@dataset");
         cy.findByTestId("object-detail").within(() => {
-          cy.findByText("7");
-          cy.findByText("perry.ruecker");
+          cy.findAllByText("7");
+          cy.findAllByText("perry.ruecker");
         });
       });
     });
@@ -253,8 +252,8 @@ describe("scenarios > models metadata", () => {
           drillDashboardFK({ id: 1 });
           cy.wait("@dataset");
           cy.findByTestId("object-detail").within(() => {
-            cy.findByText("1");
-            cy.findByText("Hudson Borer");
+            cy.findAllByText("1");
+            cy.findAllByText("Hudson Borer");
           });
 
           cy.go("back");
@@ -265,28 +264,41 @@ describe("scenarios > models metadata", () => {
           drillDashboardFK({ id: 7 });
           cy.wait("@dataset");
           cy.findByTestId("object-detail").within(() => {
-            cy.findByText("7");
-            cy.findByText("perry.ruecker");
+            cy.findAllByText("7");
+            cy.findAllByText("perry.ruecker");
           });
         });
       });
+    });
+
+    it("models metadata tab should show columns with details-only visibility (metabase#22521)", () => {
+      cy.request("PUT", `/api/field/${PRODUCTS.VENDOR}`, {
+        visibility_type: "details-only",
+      });
+
+      const questionDetails = {
+        name: "22521",
+        dataset: true,
+        query: {
+          "source-table": PRODUCTS_ID,
+        },
+      };
+
+      cy.createQuestion(questionDetails, { visitQuestion: true });
+      openQuestionActions();
+      cy.findByText("Vendor").should("not.exist");
+      cy.findByText("Edit metadata").click();
+      cy.wait(["@cardQuery", "@cardQuery"]);
+      cy.findByText("Vendor").should("be.visible");
     });
   });
 });
 
 function drillFK({ id }) {
-  cy.get(".Table-FK")
-    .contains(id)
-    .first()
-    .click();
-  popover()
-    .findByText("View details")
-    .click();
+  cy.get(".Table-FK").contains(id).first().click();
+  popover().findByText("View details").click();
 }
 
 function drillDashboardFK({ id }) {
-  cy.get(".Table-FK")
-    .contains(id)
-    .first()
-    .click();
+  cy.get(".Table-FK").contains(id).first().click();
 }

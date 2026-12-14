@@ -51,6 +51,7 @@
                                   ["'self'"
                                    "'unsafe-eval'" ; TODO - we keep working towards removing this entirely
                                    "https://maps.google.com"
+                                   "https://accounts.google.com"
                                    "https://apis.google.com"
                                    "https://*.googleapis.com"
                                    "*.gstatic.com"
@@ -58,7 +59,7 @@
                                      "https://www.google-analytics.com")
                                    ;; for webpack hot reloading
                                    (when config/is-dev?
-                                     "localhost:8080")
+                                     "*:8080")
                                    ;; for react dev tools to work in Firefox until resolution of
                                    ;; https://github.com/facebook/react/issues/17997
                                    (when config/is-dev?
@@ -72,16 +73,19 @@
                                  "https://accounts.google.com"]
                   :style-src    ["'self'"
                                  "'unsafe-inline'"
+                                 "https://accounts.google.com"
                                  ;; Needed for HTI Auth
                                  "https://fonts.googleapis.com"]
-                  :font-src     ["'self'"
+                  :font-src     ["*"
                                  ;; Needed for HTI Auth
                                  "https://fonts.gstatic.com"
                                  (when config/is-dev?
-                                   "localhost:8080")]
+                                   "*:8080")]
                   :img-src      ["*"
                                  "'self' data:"]
                   :connect-src  ["'self'"
+                                 ;; Google Identity Services
+                                 "https://accounts.google.com"
                                  ;; Needed for HTI Auth
                                  "https://identitytoolkit.googleapis.com"
                                  "https://securetoken.googleapis.com"
@@ -95,7 +99,7 @@
                                    (snowplow/snowplow-url))
                                  ;; Webpack dev server
                                  (when config/is-dev?
-                                   "localhost:8080 ws://localhost:8080")]
+                                   "*:8080 ws://*:8080")]
                   :manifest-src ["'self'"]}]
       (format "%s %s; " (name k) (str/join " " vs))))})
 
@@ -111,9 +115,11 @@
           #(format "%s frame-ancestors %s;" % (if allow-iframes? "*" (or (embedding-app-origin) "'none'")))))
 
 (defsetting ssl-certificate-public-key
-  (str (deferred-tru "Base-64 encoded public key for this site's SSL certificate.")
-       (deferred-tru "Specify this to enable HTTP Public Key Pinning.")
-       (deferred-tru "See {0} for more information." "http://mzl.la/1EnfqBf")))
+  (deferred-tru
+    (str "Base-64 encoded public key for this site''s SSL certificate. "
+         "Specify this to enable HTTP Public Key Pinning. "
+         "See {0} for more information.")
+    "http://mzl.la/1EnfqBf"))
 ;; TODO - it would be nice if we could make this a proper link in the UI; consider enabling markdown parsing
 
 (defn- first-embedding-app-origin

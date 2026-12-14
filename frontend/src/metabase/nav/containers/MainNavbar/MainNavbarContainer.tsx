@@ -1,52 +1,45 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { t } from "ttag";
+import React, { useCallback, useMemo, useState } from "react";
 import { connect } from "react-redux";
-import { push } from "react-router-redux";
-import { LocationDescriptor } from "history";
 import _ from "underscore";
 
 import { IconProps } from "metabase/components/Icon";
 import Modal from "metabase/components/Modal";
-import LoadingSpinner from "metabase/components/LoadingSpinner";
 
-import { Bookmark, BookmarksType, Collection, User } from "metabase-types/api";
-import { State } from "metabase-types/store";
-
-import Bookmarks, { getOrderedBookmarks } from "metabase/entities/bookmarks";
-import Collections, {
-  ROOT_COLLECTION,
-  getCollectionIcon,
-  buildCollectionTree,
-} from "metabase/entities/collections";
-import { openNavbar, closeNavbar } from "metabase/redux/app";
-import { logout } from "metabase/auth/actions";
-import {
-  getHasOwnDatabase,
-  getHasDataAccess,
-} from "metabase/new_query/selectors";
-import { getUser } from "metabase/selectors/user";
-import {
-  nonPersonalOrArchivedCollection,
-  currentUserPersonalCollections,
-} from "metabase/collections/utils";
 import * as Urls from "metabase/lib/urls";
 
-import CollectionCreate from "metabase/collections/containers/CollectionCreate";
+import type { Bookmark, Collection, DataApp, User } from "metabase-types/api";
+import type { State } from "metabase-types/store";
 
-import { SelectedItem } from "./types";
-import MainNavbarView from "./MainNavbarView";
+import DataApps, { isDataAppCollection } from "metabase/entities/data-apps";
+import Bookmarks, { getOrderedBookmarks } from "metabase/entities/bookmarks";
+import Collections, {
+  buildCollectionTree,
+  getCollectionIcon,
+  ROOT_COLLECTION,
+} from "metabase/entities/collections";
+import { logout } from "metabase/auth/actions";
+import { getUser, getUserIsAdmin } from "metabase/selectors/user";
 import {
-  Sidebar,
-  NavRoot,
-  LoadingContainer,
-  LoadingTitle,
-} from "./MainNavbar.styled";
+  getHasDataAccess,
+  getHasOwnDatabase,
+} from "metabase/new_query/selectors";
+
+import CollectionCreate from "metabase/collections/containers/CollectionCreate";
+import {
+  currentUserPersonalCollections,
+  nonPersonalOrArchivedCollection,
+} from "metabase/collections/utils";
+
+import { MainNavbarProps, SelectedItem } from "./types";
+import MainNavbarView from "./MainNavbarView";
+import NavbarLoadingView from "./NavbarLoadingView";
 
 type NavbarModal = "MODAL_NEW_COLLECTION" | null;
 
 function mapStateToProps(state: State) {
   return {
     currentUser: getUser(state),
+    isAdmin: getUserIsAdmin(state),
     hasDataAccess: getHasDataAccess(state),
     hasOwnDatabase: getHasOwnDatabase(state),
     bookmarks: getOrderedBookmarks(state),
@@ -54,10 +47,7 @@ function mapStateToProps(state: State) {
 }
 
 const mapDispatchToProps = {
-  openNavbar,
-  closeNavbar,
   logout,
-  onChangeLocation: push,
   onReorderBookmarks: Bookmarks.actions.reorder,
 };
 
@@ -66,35 +56,31 @@ interface CollectionTreeItem extends Collection {
   children: CollectionTreeItem[];
 }
 
-type Props = {
-  isOpen: boolean;
+interface Props extends MainNavbarProps {
+  isAdmin: boolean;
   currentUser: User;
-  bookmarks: BookmarksType;
+  selectedItems: SelectedItem[];
+  bookmarks: Bookmark[];
   collections: Collection[];
   rootCollection: Collection;
+  dataApps: DataApp[];
   hasDataAccess: boolean;
   hasOwnDatabase: boolean;
   allFetched: boolean;
-  location: {
-    pathname: string;
-  };
-  params: {
-    slug?: string;
-  };
-  openNavbar: () => void;
-  closeNavbar: () => void;
   logout: () => void;
-  onChangeLocation: (location: LocationDescriptor) => void;
   onReorderBookmarks: (bookmarks: Bookmark[]) => void;
-};
+}
 
 function MainNavbarContainer({
   bookmarks,
+  isAdmin,
+  selectedItems,
   isOpen,
   currentUser,
   hasOwnDatabase,
   collections = [],
   rootCollection,
+  dataApps = [],
   hasDataAccess,
   allFetched,
   location,
@@ -108,65 +94,33 @@ function MainNavbarContainer({
 }: Props) {
   const [modal, setModal] = useState<NavbarModal>(null);
 
-  useEffect(() => {
-    function handleSidebarKeyboardShortcut(e: KeyboardEvent) {
-      if (e.key === "." && (e.ctrlKey || e.metaKey)) {
-        if (isOpen) {
-          closeNavbar();
-        } else {
-          openNavbar();
-        }
-      }
-    }
-
-    window.addEventListener("keydown", handleSidebarKeyboardShortcut);
-    return () => {
-      window.removeEventListener("keydown", handleSidebarKeyboardShortcut);
-    };
-  }, [isOpen, openNavbar, closeNavbar]);
-
-  const selectedItem = useMemo<SelectedItem>(() => {
-    const { pathname } = location;
-    const { slug } = params;
-    if (pathname.startsWith("/collection")) {
-      const id = pathname.startsWith("/collection/users")
-        ? "users"
-        : Urls.extractCollectionId(slug);
-      return { type: "collection", id };
-    }
-    if (pathname.startsWith("/dashboard")) {
-      return { type: "dashboard", id: Urls.extractEntityId(slug) };
-    }
-    if (pathname.startsWith("/question") || pathname.startsWith("/model")) {
-      return { type: "card", id: Urls.extractEntityId(slug) };
-    }
-    return { type: "non-entity", url: pathname };
-  }, [location, params]);
-
   const collectionTree = useMemo<CollectionTreeItem[]>(() => {
-    if (!rootCollection) {
-      return [];
-    }
-
     const preparedCollections = [];
     const userPersonalCollections = currentUserPersonalCollections(
       collections,
       currentUser.id,
     );
-    const nonPersonalOrArchivedCollections = collections.filter(
-      nonPersonalOrArchivedCollection,
+    const displayableCollections = collections.filter(
+      collection =>
+        nonPersonalOrArchivedCollection(collection) &&
+        !isDataAppCollection(collection),
     );
 
     preparedCollections.push(...userPersonalCollections);
-    preparedCollections.push(...nonPersonalOrArchivedCollections);
+    preparedCollections.push(...displayableCollections);
 
-    const root: CollectionTreeItem = {
-      ...rootCollection,
-      icon: getCollectionIcon(rootCollection),
-      children: [],
-    };
+    const tree = buildCollectionTree(preparedCollections);
 
-    return [root, ...buildCollectionTree(preparedCollections)];
+    if (rootCollection) {
+      const root: CollectionTreeItem = {
+        ...rootCollection,
+        icon: getCollectionIcon(rootCollection),
+        children: [],
+      };
+      return [root, ...tree];
+    } else {
+      return tree;
+    }
   }, [rootCollection, collections, currentUser]);
 
   const reorderBookmarks = useCallback(
@@ -203,33 +157,29 @@ function MainNavbarContainer({
     return null;
   }, [modal, closeModal, onChangeLocation]);
 
+  if (!allFetched) {
+    return <NavbarLoadingView />;
+  }
+
   return (
     <>
-      <Sidebar className="Nav" isOpen={isOpen} aria-hidden={!isOpen}>
-        <NavRoot isOpen={isOpen}>
-          {allFetched && rootCollection ? (
-            <MainNavbarView
-              {...props}
-              bookmarks={bookmarks}
-              isOpen={isOpen}
-              currentUser={currentUser}
-              collections={collectionTree}
-              hasOwnDatabase={hasOwnDatabase}
-              selectedItem={selectedItem}
-              hasDataAccess={hasDataAccess}
-              reorderBookmarks={reorderBookmarks}
-              handleCreateNewCollection={onCreateNewCollection}
-              handleCloseNavbar={closeNavbar}
-              handleLogout={logout}
-            />
-          ) : (
-            <LoadingContainer>
-              <LoadingSpinner />
-              <LoadingTitle>{t`Loading…`}</LoadingTitle>
-            </LoadingContainer>
-          )}
-        </NavRoot>
-      </Sidebar>
+      <MainNavbarView
+        {...props}
+        bookmarks={bookmarks}
+        isAdmin={isAdmin}
+        isOpen={isOpen}
+        currentUser={currentUser}
+        collections={collectionTree}
+        dataApps={dataApps}
+        hasOwnDatabase={hasOwnDatabase}
+        selectedItems={selectedItems}
+        hasDataAccess={hasDataAccess}
+        reorderBookmarks={reorderBookmarks}
+        handleCreateNewCollection={onCreateNewCollection}
+        handleCloseNavbar={closeNavbar}
+        handleLogout={logout}
+      />
+
       {modal && <Modal onClose={closeModal}>{renderModalContent()}</Modal>}
     </>
   );
@@ -245,7 +195,10 @@ export default _.compose(
     loadingAndErrorWrapper: false,
   }),
   Collections.loadList({
-    query: () => ({ tree: true }),
+    query: () => ({ tree: true, "exclude-archived": true }),
+    loadingAndErrorWrapper: false,
+  }),
+  DataApps.loadList({
     loadingAndErrorWrapper: false,
   }),
   connect(mapStateToProps, mapDispatchToProps),

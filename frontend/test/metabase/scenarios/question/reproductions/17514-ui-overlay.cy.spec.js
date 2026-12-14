@@ -6,7 +6,7 @@ import {
   editDashboard,
   visualize,
   visitDashboard,
-} from "__support__/e2e/cypress";
+} from "__support__/e2e/helpers";
 
 import { setAdHocFilter } from "../../native-filters/helpers/e2e-date-filter-helpers";
 
@@ -140,11 +140,10 @@ describe("issue 17514", () => {
       cy.findByText("Products").click();
 
       visualize();
-      cy.findByTextEnsureVisible("Subtotal");
 
       // Cypress cannot click elements that are blocked by an overlay so this will immediately fail if the issue is not fixed
-      cy.findByText("110.93").click();
-      cy.findByText("Filter by this value");
+      cy.findByTextEnsureVisible("Subtotal").click();
+      cy.findByText("Filter by this column");
     });
   });
 });
@@ -156,9 +155,7 @@ function openVisualizationOptions() {
 
 function hideColumn(columnName) {
   cy.findByTestId("chartsettings-sidebar").within(() => {
-    cy.findByText(columnName)
-      .siblings(".Icon-close")
-      .click();
+    cy.findByText(columnName).siblings(".Icon-eye_filled").click();
   });
 }
 
@@ -184,7 +181,7 @@ function moveColumnToTop(column) {
   cy.findByTestId("sidebar-left").within(() => {
     cy.findByText(column)
       .should("be.visible")
-      .closest(".cursor-grab")
+      .closest("[draggable=true]")
       .trigger("mousedown", 0, 0, { force: true })
       .trigger("mousemove", 5, 5, { force: true })
       .trigger("mousemove", 0, -600, { force: true })

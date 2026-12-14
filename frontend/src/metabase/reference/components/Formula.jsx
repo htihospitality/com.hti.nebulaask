@@ -16,16 +16,10 @@ const mapDispatchToProps = {
   fetchTableMetadata,
 };
 
-@connect(null, mapDispatchToProps)
-export default class Formula extends Component {
+class Formula extends Component {
   render() {
-    const {
-      type,
-      entity,
-      isExpanded,
-      expandFormula,
-      collapseFormula,
-    } = this.props;
+    const { type, entity, isExpanded, expandFormula, collapseFormula } =
+      this.props;
 
     return (
       <div
@@ -55,3 +49,5 @@ export default class Formula extends Component {
     );
   }
 }
+
+export default connect(null, mapDispatchToProps)(Formula);

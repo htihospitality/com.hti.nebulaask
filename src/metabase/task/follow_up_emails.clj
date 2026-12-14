@@ -39,13 +39,13 @@
              (not (follow-up-email-sent)))
     ;; grab the oldest admins email address (likely the user who created this MB instance), that's who we'll send to
     ;; TODO - Does it make to send to this user instead of `(public-settings/admin-email)`?
-    (when-let [admin (User :is_superuser true, :is_active true, {:order-by [:date_joined]})]
+    (when-let [admin (db/select-one User :is_superuser true, :is_active true, {:order-by [:date_joined]})]
       (try
         (messages/send-follow-up-email! (:email admin) "follow-up")
         (catch Throwable e
           (log/error "Problem sending follow-up email:" e))
         (finally
-          (follow-up-email-sent true))))))
+          (follow-up-email-sent! true))))))
 
 (defn- instance-creation-timestamp
   "The date this Metabase instance was created. We use the `:date_joined` of the first `User` to determine this."
@@ -124,7 +124,7 @@
         (catch Throwable e
           (log/error e (trs "Problem sending abandonment email")))
         (finally
-          (abandonment-email-sent true))))))
+          (abandonment-email-sent! true))))))
 
 
 (jobs/defjob

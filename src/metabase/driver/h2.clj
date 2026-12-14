@@ -7,6 +7,7 @@
             [metabase.db.spec :as mdb.spec]
             [metabase.driver :as driver]
             [metabase.driver.common :as driver.common]
+            [metabase.driver.h2.actions :as h2.actions]
             [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
             [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
             [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
@@ -21,6 +22,9 @@
   (:import [java.sql Clob ResultSet ResultSetMetaData]
            java.time.OffsetTime))
 
+;; method impls live in this namespace
+(comment h2.actions/keep-me)
+
 (driver/register! :h2, :parent :sql-jdbc)
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -29,8 +33,12 @@
 
 (doseq [[feature supported?] {:full-join               false
                               :regex                   false
-                              :percentile-aggregations false}]
-  (defmethod driver/supports? [:h2 feature] [_ _] supported?))
+                              :percentile-aggregations false
+                              :actions                 true
+                              :actions/custom          true}]
+  (defmethod driver/database-supports? [:h2 feature]
+    [_driver _feature _database]
+    supported?))
 
 (defmethod driver/connection-properties :h2
   [_]
@@ -49,7 +57,6 @@
 (defmethod driver/db-start-of-week :h2
   [_]
   :monday)
-
 
 ;; TODO - it would be better not to put all the options in the connection string in the first place?
 (defn- connection-string->file+options
@@ -108,15 +115,14 @@
   [_ message]
   (condp re-matches message
     #"^A file path that is implicitly relative to the current working directory is not allowed in the database URL .*$"
-    (driver.common/connection-error-messages :cannot-connect-check-host-and-port)
+    :implicitly-relative-db-file-path
 
     #"^Database .* not found .*$"
-    (driver.common/connection-error-messages :cannot-connect-check-host-and-port)
+    :db-file-not-found
 
     #"^Wrong user name or password .*$"
-    (driver.common/connection-error-messages :username-or-password-incorrect)
+    :username-or-password-incorrect
 
-    #".*"                               ; default
     message))
 
 (def ^:private date-format-str "yyyy-MM-dd HH:mm:ss.SSS zzz")

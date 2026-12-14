@@ -2,9 +2,11 @@
 import React, { Component } from "react";
 import PropTypes from "prop-types";
 import { CSSTransitionGroup } from "react-transition-group";
+import { connect } from "react-redux";
+import _ from "underscore";
 import { t } from "ttag";
 
-import Form, { FormField, FormFooter } from "metabase/containers/Form";
+import Form, { FormField, FormFooter } from "metabase/containers/FormikForm";
 import ModalContent from "metabase/components/ModalContent";
 import Radio from "metabase/core/components/Radio";
 import * as Q_DEPRECATED from "metabase/lib/query";
@@ -12,25 +14,51 @@ import { generateQueryDescription } from "metabase/lib/query/description";
 import validate from "metabase/lib/validate";
 import { canonicalCollectionId } from "metabase/collections/utils";
 
+import Databases from "metabase/entities/databases";
+import { getUserIsAdmin } from "metabase/selectors/user";
+import { getWritebackEnabled } from "metabase/writeback/selectors";
+import { isDatabaseWritebackEnabled } from "metabase/writeback/utils";
+
 import "./SaveQuestionModal.css";
 
-export default class SaveQuestionModal extends Component {
+function mapStateToProps(state) {
+  return {
+    isAdmin: getUserIsAdmin(state),
+    isWritebackEnabled: getWritebackEnabled(state),
+  };
+}
+
+class SaveQuestionModal extends Component {
   static propTypes = {
     card: PropTypes.object.isRequired,
+    database: PropTypes.object.isRequired,
     originalCard: PropTypes.object,
     tableMetadata: PropTypes.object, // can't be required, sometimes null
     onCreate: PropTypes.func.isRequired,
     onSave: PropTypes.func.isRequired,
     onClose: PropTypes.func.isRequired,
     multiStep: PropTypes.bool,
+    isWritebackEnabled: PropTypes.bool.isRequired,
+    isAdmin: PropTypes.bool.isRequired,
   };
 
-  validateName = (name, context) => {
-    if (context.form.saveType.value !== "overwrite") {
+  validateName = (name, { values }) => {
+    if (values.saveType !== "overwrite") {
       // We don't care if the form is valid when overwrite mode is enabled,
       // as original question's data will be submitted instead of the form values
       return validate.required()(name);
     }
+  };
+
+  hasIsWriteField = () => {
+    const { card, database, isAdmin, isWritebackEnabled } = this.props;
+    const isNative = Q_DEPRECATED.isNative(card.dataset_query);
+    return (
+      isAdmin &&
+      isNative &&
+      isWritebackEnabled &&
+      isDatabaseWritebackEnabled(database.getPlainObject?.())
+    );
   };
 
   handleSubmit = async details => {
@@ -66,6 +94,10 @@ export default class SaveQuestionModal extends Component {
       collection_id,
     };
 
+    if (this.hasIsWriteField()) {
+      card.is_write = details.is_write;
+    }
+
     if (details.saveType === "create") {
       await onCreate(card);
     } else if (details.saveType === "overwrite") {
@@ -75,14 +107,26 @@ export default class SaveQuestionModal extends Component {
   };
 
   render() {
-    const {
-      card,
-      originalCard,
-      initialCollectionId,
-      tableMetadata,
-    } = this.props;
+    const { card, originalCard, initialCollectionId, tableMetadata } =
+      this.props;
 
     const isStructured = Q_DEPRECATED.isStructured(card.dataset_query);
+    const hasIsWriteField = this.hasIsWriteField();
+
+    const fields = [
+      { name: "saveType" },
+      {
+        name: "name",
+        validate: this.validateName,
+      },
+      { name: "description" },
+      { name: "collection_id" },
+      hasIsWriteField && { name: "is_write" },
+    ].filter(Boolean);
+
+    const canUpdateExistingCard =
+      originalCard && !originalCard.dataset && originalCard.can_write;
+    const isReadonly = originalCard != null && !originalCard.can_write;
 
     const initialValues = {
       name:
@@ -91,14 +135,19 @@ export default class SaveQuestionModal extends Component {
           : "",
       description: card.description || "",
       collection_id:
-        card.collection_id === undefined
+        card.collection_id === undefined || isReadonly
           ? initialCollectionId
           : card.collection_id,
-      saveType:
-        originalCard && !originalCard.dataset && originalCard.can_write
-          ? "overwrite"
-          : "create",
+      saveType: canUpdateExistingCard ? "overwrite" : "create",
     };
+
+    if (hasIsWriteField) {
+      if (canUpdateExistingCard) {
+        initialValues.is_write = originalCard.is_write || false;
+      } else {
+        initialValues.is_write = false;
+      }
+    }
 
     const title = this.props.multiStep
       ? t`First, save your question`
@@ -118,15 +167,7 @@ export default class SaveQuestionModal extends Component {
       >
         <Form
           initialValues={initialValues}
-          fields={[
-            { name: "saveType" },
-            {
-              name: "name",
-              validate: this.validateName,
-            },
-            { name: "description" },
-            { name: "collection_id" },
-          ]}
+          fields={fields}
           onSubmit={this.handleSubmit}
           overwriteOnInitialValuesChange
         >
@@ -164,6 +205,14 @@ export default class SaveQuestionModal extends Component {
                       title={t`Which collection should this go in?`}
                       type="collection"
                     />
+                    {hasIsWriteField && (
+                      <FormField
+                        name="is_write"
+                        title={t`Is write`}
+                        description={t`Write questions can be used for experimental actions.`}
+                        type="boolean"
+                      />
+                    )}
                   </div>
                 )}
               </CSSTransitionGroup>
@@ -181,8 +230,9 @@ const SaveTypeInput = ({ field, originalCard }) => (
     {...field}
     options={[
       {
-        name: t`Replace original question, "${originalCard &&
-          originalCard.name}"`,
+        name: t`Replace original question, "${
+          originalCard && originalCard.name
+        }"`,
         value: "overwrite",
       },
       { name: t`Save as new question`, value: "create" },
@@ -190,3 +240,10 @@ const SaveTypeInput = ({ field, originalCard }) => (
     vertical
   />
 );
+
+export default _.compose(
+  connect(mapStateToProps),
+  Databases.load({
+    id: (state, props) => props.card.dataset_query.database,
+  }),
+)(SaveQuestionModal);

@@ -47,23 +47,38 @@ export const refreshSession = createThunkAction(
 export const LOGIN = "metabase/auth/LOGIN";
 export const login = createThunkAction(
   LOGIN,
-  (data: LoginData, redirectUrl = "/") => async (dispatch: any) => {
-    await SessionApi.create(data);
-    await dispatch(refreshSession());
-    trackLogin();
+  (data: LoginData, redirectUrl = "/") =>
+    async (dispatch: any) => {
+      await SessionApi.create(data);
+      await dispatch(refreshSession());
+      trackLogin();
 
-    dispatch(push(redirectUrl));
-  },
+      dispatch(push(redirectUrl));
+    },
 );
 
 export const LOGIN_GOOGLE = "metabase/auth/LOGIN_GOOGLE";
 export const loginGoogle = createThunkAction(
   LOGIN_GOOGLE,
-  (token: string, redirectUrl = "/") => async (dispatch: any) => {
-    try {
+  (token: string, redirectUrl = "/") =>
+    async (dispatch: any) => {
       await SessionApi.createWithGoogleAuth({ token });
       await dispatch(refreshSession());
       trackLoginGoogle();
+
+      dispatch(push(redirectUrl));
+    },
+);
+
+
+export const LOGIN_HTI = "metabase/auth/HTI_GOOGLE";
+export const loginHti = createThunkAction(
+  LOGIN_HTI,
+  (token: string, redirectUrl = "/") => async (dispatch: any) => {
+    try {
+      await SessionApi.createWithHtiAuth({ token });
+      await dispatch(refreshSession());
+      trackLoginHti();
 
       dispatch(push(redirectUrl));
     } catch (error) {
@@ -88,10 +103,8 @@ export const loginHti = createThunkAction(
       throw error;
     }
   },
-);
-
-export const LOGOUT = "metabase/auth/LOGOUT";
-export const logout = createThunkAction(LOGOUT, () => {
+);export const LOGOUT = "metabase/auth/LOGOUT";
+export const logout = createThunkAction(LOGOUT, (redirectUrl: string) => {
   return async (dispatch: any) => {
     await deleteSession();
     await clearGoogleAuthCredentials();
@@ -100,7 +113,12 @@ export const logout = createThunkAction(LOGOUT, () => {
     await dispatch(refreshLocale());
     trackLogout();
 
-    dispatch(push("/auth/login"));
+    let loginUrl = "/auth/login";
+    if (redirectUrl) {
+      loginUrl += `?redirect=${encodeURIComponent(redirectUrl)}`;
+    }
+
+    dispatch(push(loginUrl));
     window.location.reload(); // clears redux state and browser caches
   };
 });
