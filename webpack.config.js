@@ -299,6 +299,12 @@ if (WEBPACK_BUNDLE !== "production") {
     }
   }
 
+  // don't watch node_modules: it exhausts the inotify watch limit (ENOSPC) in
+  // `yarn build-hot` / `yarn build-watch`. Re-run the build after `yarn install`.
+  config.watchOptions = {
+    ignored: /node_modules/,
+  };
+
   // by default enable "cheap" source maps for fast re-build speed
   // with BETTER_SOURCE_MAPS we switch to sourcemaps that work with breakpoints and makes stacktraces readable
   config.devtool = process.env.BETTER_SOURCE_MAPS

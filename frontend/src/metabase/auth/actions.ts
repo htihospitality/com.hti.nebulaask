@@ -70,40 +70,25 @@ export const loginGoogle = createThunkAction(
     },
 );
 
-
 export const LOGIN_HTI = "metabase/auth/HTI_GOOGLE";
 export const loginHti = createThunkAction(
   LOGIN_HTI,
-  (token: string, redirectUrl = "/") => async (dispatch: any) => {
-    try {
-      await SessionApi.createWithHtiAuth({ token });
-      await dispatch(refreshSession());
-      trackLoginHti();
+  (token: string, redirectUrl = "/") =>
+    async (dispatch: any) => {
+      try {
+        await SessionApi.createWithHtiAuth({ token });
+        await dispatch(refreshSession());
+        trackLoginHti();
 
-      dispatch(push(redirectUrl));
-    } catch (error) {
-      await clearGoogleAuthCredentials();
-      throw error;
-    }
-  },
+        dispatch(push(redirectUrl));
+      } catch (error) {
+        await clearGoogleAuthCredentials();
+        throw error;
+      }
+    },
 );
 
-export const LOGIN_HTI = "metabase/auth/HTI_GOOGLE";
-export const loginHti = createThunkAction(
-  LOGIN_HTI,
-  (token: string, redirectUrl = "/") => async (dispatch: any) => {
-    try {
-      await SessionApi.createWithHtiAuth({ token });
-      await dispatch(refreshSession());
-      trackLoginHti();
-
-      dispatch(push(redirectUrl));
-    } catch (error) {
-      await clearGoogleAuthCredentials();
-      throw error;
-    }
-  },
-);export const LOGOUT = "metabase/auth/LOGOUT";
+export const LOGOUT = "metabase/auth/LOGOUT";
 export const logout = createThunkAction(LOGOUT, (redirectUrl: string) => {
   return async (dispatch: any) => {
     await deleteSession();
