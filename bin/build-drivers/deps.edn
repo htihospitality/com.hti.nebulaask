@@ -17,7 +17,7 @@
   ;; local source
   metabase/metabase-core          {:local/root "../.."}
   metabase/driver-modules         {:local/root "../../modules/drivers"}
-  com.hti/hti-auth-server-2                 {:mvn/version "1.1.0"
+  com.hti/hti-auth-server-2                 {:mvn/version "4.1.0"
                                              #_#_:exclusions [com.google.api-client/google-api-client]}}
 
  :jvm-opts
@@ -32,4 +32,4 @@
    :extra-deps  {com.cognitect/test-runner {:git/url "https://github.com/cognitect-labs/test-runner.git"
                                             :sha     "209b64504cb3bd3b99ecfec7937b358a879f55c1"}}
    :main-opts   ["-m" "cognitect.test-runner"]}}
- :mvn/repos {"hti-maven-repo.aws" {:url "s3://hti-maven-repo/release?region=af-south-1"}}}
+ :mvn/repos {"artifact-registry" {:url "https://europe-west1-maven.pkg.dev/hti-build/hti-maven"}}}

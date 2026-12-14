@@ -21,6 +21,7 @@
             [metabase.models.permissions-group :as perms-group]
             [metabase.models.serialization.hash :as serdes.hash]
             [metabase.models.user :as user]
+            [metabase.public-settings :as public-settings]
             [metabase.test :as mt]
             [metabase.test.data.users :as test.users]
             [metabase.test.integrations.ldap :as ldap.test]
@@ -136,51 +137,60 @@
 
 ;; admin shouldn't get email saying user joined until they accept the invite (i.e., reset their password)
 
+(defn- invited-subject []
+  (format "You're invited to join Metabase's %s" (public-settings/application-name)))
+
+(defn- accepted-subject []
+  (format "<New User> accepted their %s invite" (public-settings/application-name)))
+
+(defn- created-subject []
+  (format "<New User> created a %s account" (public-settings/application-name)))
+
 (deftest new-user-emails-test
   (testing "New user should get an invite email"
-    (is (= {"<New User>" ["You're invited to join Metabase's Metabase"]}
+    (is (= {"<New User>" [(invited-subject)]}
            (invite-user-accept-and-check-inboxes! :invitor default-invitor, :accept-invite? false))))
 
   (testing "admin should get an email when a new user joins..."
-    (is (= {"<New User>"             ["You're invited to join Metabase's Metabase"]
-            "crowberto@metabase.com" ["<New User> accepted their Metabase invite"]}
+    (is (= {"<New User>"             [(invited-subject)]
+            "crowberto@metabase.com" [(accepted-subject)]}
            (-> (invite-user-accept-and-check-inboxes! :invitor default-invitor)
                (select-keys ["<New User>" "crowberto@metabase.com"]))))
 
     (testing "...including the site admin if it is set..."
       (mt/with-temporary-setting-values [admin-email "cam2@metabase.com"]
-        (is (= {"<New User>"             ["You're invited to join Metabase's Metabase"]
-                "crowberto@metabase.com" ["<New User> accepted their Metabase invite"]
-                "cam2@metabase.com"      ["<New User> accepted their Metabase invite"]}
+        (is (= {"<New User>"             [(invited-subject)]
+                "crowberto@metabase.com" [(accepted-subject)]
+                "cam2@metabase.com"      [(accepted-subject)]}
                (-> (invite-user-accept-and-check-inboxes! :invitor default-invitor)
                    (select-keys ["<New User>" "crowberto@metabase.com" "cam2@metabase.com"])))))
 
       (testing "... but if that admin is inactive they shouldn't get an email"
         (mt/with-temp User [inactive-admin {:is_superuser true, :is_active false}]
-          (is (= {"<New User>"             ["You're invited to join Metabase's Metabase"]
-                  "crowberto@metabase.com" ["<New User> accepted their Metabase invite"]}
+          (is (= {"<New User>"             [(invited-subject)]
+                  "crowberto@metabase.com" [(accepted-subject)]}
                  (-> (invite-user-accept-and-check-inboxes! :invitor (assoc inactive-admin :is_active false))
                      (select-keys ["<New User>" "crowberto@metabase.com" (:email inactive-admin)]))))))))
 
   (testing "for google auth, all admins should get an email..."
     (mt/with-temp User [_ {:is_superuser true, :email "some_other_admin@metabase.com"}]
-      (is (= {"crowberto@metabase.com"        ["<New User> created a Metabase account"]
-              "some_other_admin@metabase.com" ["<New User> created a Metabase account"]}
+      (is (= {"crowberto@metabase.com"        [(created-subject)]
+              "some_other_admin@metabase.com" [(created-subject)]}
              (-> (invite-user-accept-and-check-inboxes! :google-auth? true)
                  (select-keys ["crowberto@metabase.com" "some_other_admin@metabase.com"])))))
 
     (testing "...including the site admin if it is set..."
       (mt/with-temporary-setting-values [admin-email "cam2@metabase.com"]
         (mt/with-temp User [_ {:is_superuser true, :email "some_other_admin@metabase.com"}]
-          (is (= {"crowberto@metabase.com"        ["<New User> created a Metabase account"]
-                  "some_other_admin@metabase.com" ["<New User> created a Metabase account"]
-                  "cam2@metabase.com"             ["<New User> created a Metabase account"]}
+          (is (= {"crowberto@metabase.com"        [(created-subject)]
+                  "some_other_admin@metabase.com" [(created-subject)]
+                  "cam2@metabase.com"             [(created-subject)]}
                  (-> (invite-user-accept-and-check-inboxes! :google-auth? true)
                      (select-keys ["crowberto@metabase.com" "some_other_admin@metabase.com" "cam2@metabase.com"]))))))
 
       (testing "...unless they are inactive"
         (mt/with-temp User [user {:is_superuser true, :is_active false}]
-          (is (= {"crowberto@metabase.com" ["<New User> created a Metabase account"]}
+          (is (= {"crowberto@metabase.com" [(created-subject)]}
                  (-> (invite-user-accept-and-check-inboxes! :google-auth? true)
                      (select-keys ["crowberto@metabase.com" (:email user)]))))))))
 

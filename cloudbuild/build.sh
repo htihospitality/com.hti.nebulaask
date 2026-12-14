@@ -1,9 +1,8 @@
 #!/bin/bash
 
-echo "Setting AWS environment variables"
-export AWS_ACCESS_KEY_ID=$AWS_CREDENTIALS_ACCESS
-export AWS_SECRET_ACCESS_KEY=$AWS_CREDENTIALS_SECRET
-export AWS_DEFAULT_REGION=$AWS_REGION
+echo "Setting maven creds for Google Artifact Registry (secret: maven-settings)"
+mkdir -p ~/.m2
+printf '%s' "$MAVEN_SETTINGS" > ~/.m2/settings.xml
 
 echo "Setting npm creds"
 echo @hti-ui:registry=https://europe-west1-npm.pkg.dev/hti-build/hti-npm/ > ~/.npmrc

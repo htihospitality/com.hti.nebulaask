@@ -17,6 +17,7 @@ class DefaultLogoIcon extends Component {
     const { height, width } = this.props;
     return (
       <img
+        data-testid="main-logo"
         src="/app/assets/img/AskNebula-logo.png"
         width={width}
         height={height}

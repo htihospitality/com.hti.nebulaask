@@ -4,7 +4,7 @@ steps:
   - name: clojure:openjdk-11-tools-deps
     args: ['bash', '../cloudbuild/build.sh']
     dir: 'server'
-    secretEnv: ['AWS_CREDENTIALS_ACCESS', 'AWS_CREDENTIALS_SECRET', 'AWS_REGION', 'GOOGLE_ARTIFACT_PASSWORD']
+    secretEnv: ['GOOGLE_ARTIFACT_PASSWORD', 'MAVEN_SETTINGS']
 
   # Release artifacts to hti-releases bucket if build is successful
   - name: gcr.io/cloud-builders/gsutil
@@ -36,14 +36,10 @@ substitutions:
 
 availableSecrets:
   secretManager:
-    - versionName: projects/1006690200145/secrets/aws-credentials-secret-access-key/versions/1
-      env: 'AWS_CREDENTIALS_SECRET'
-    - versionName: projects/1006690200145/secrets/aws-credentials-access-key/versions/1
-      env: 'AWS_CREDENTIALS_ACCESS'
-    - versionName: projects/1006690200145/secrets/aws-region/versions/1
-      env: 'AWS_REGION'
     - versionName: projects/1006690200145/secrets/google-artifact-password/versions/1
       env: 'GOOGLE_ARTIFACT_PASSWORD'
+    - versionName: projects/1006690200145/secrets/maven-settings/versions/latest
+      env: 'MAVEN_SETTINGS'
 options:
   logging: CLOUD_LOGGING_ONLY
 

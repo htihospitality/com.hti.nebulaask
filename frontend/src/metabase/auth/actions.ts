@@ -4,11 +4,7 @@ import { SessionApi, UtilApi } from "metabase/services";
 import MetabaseSettings from "metabase/lib/settings";
 import { createThunkAction } from "metabase/lib/redux";
 import { loadLocalization } from "metabase/lib/i18n";
-import {
-  clearGoogleAuthCredentials,
-  clearHtiAuthCredentials,
-  deleteSession,
-} from "metabase/lib/auth";
+import { clearGoogleAuthCredentials, deleteSession } from "metabase/lib/auth";
 import { clearCurrentUser, refreshCurrentUser } from "metabase/redux/user";
 import { refreshSiteSettings } from "metabase/redux/settings";
 import { getUser } from "metabase/selectors/user";
@@ -89,22 +85,15 @@ export const loginHti = createThunkAction(
 );
 
 export const LOGOUT = "metabase/auth/LOGOUT";
-export const logout = createThunkAction(LOGOUT, (redirectUrl: string) => {
+export const logout = createThunkAction(LOGOUT, (_redirectUrl?: string) => {
   return async (dispatch: any) => {
     await deleteSession();
     await clearGoogleAuthCredentials();
-    await clearHtiAuthCredentials();
     await dispatch(clearCurrentUser());
-    await dispatch(refreshLocale());
     trackLogout();
 
-    let loginUrl = "/auth/login";
-    if (redirectUrl) {
-      loginUrl += `?redirect=${encodeURIComponent(redirectUrl)}`;
-    }
-
-    dispatch(push(loginUrl));
-    window.location.reload(); // clears redux state and browser caches
+    // sign out of the hosted HTI login page too, otherwise it signs the user straight back in
+    window.location.replace("api/session/hti_login?logout=true"); // also clears redux state and browser caches
   };
 });
 
