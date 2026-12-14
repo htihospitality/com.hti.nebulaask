@@ -1,6 +1,7 @@
 (ns metabase.api.session
   "/api/session endpoints"
-  (:require [clojure.tools.logging :as log]
+  (:require [clojure.string :as str]
+            [clojure.tools.logging :as log]
             [compojure.core :refer [DELETE GET POST]]
             [java-time :as t]
             [metabase.analytics.snowplow :as snowplow]
@@ -296,25 +297,58 @@
                            {:status-code 401
                             :errors      {:account disabled-account-snippet}}))))))))
 
+(defn- hti-sign-in!
+  "Verify the HTI ID `token`, create a session for its user and add the session cookies to `response`."
+  [request token response]
+  (let [do-sign-in (fn []
+                     (let [user    (hti/do-hti-auth token)
+                           session (create-session! :sso user (request.u/device-info request))
+                           user    (db/select-one [User :id :is_active], :email (:email user))]
+                       (if (and user (:is_active user))
+                         (mw.session/set-session-cookies request (response session) session
+                                                         (t/zoned-date-time (t/zone-id "GMT")))
+                         (throw (ex-info (str disabled-account-message)
+                                         {:status-code 401
+                                          :errors      {:account disabled-account-snippet}})))))]
+    (http-401-on-error
+     (if throttling-disabled?
+       (do-sign-in)
+       (throttle/with-throttling [(login-throttlers :ip-address) (request.u/ip-address request)]
+         (do-sign-in))))))
+
+(defn- hti-base-url
+  "This instance's base URL, used for the hosted HTI login redirects: `site-url`, else the request's own host."
+  [request]
+  (or (public-settings/site-url)
+      (str (name (:scheme request)) "://" (get-in request [:headers "host"]))))
+
 (api/defendpoint POST "/hti_auth"
-  "Login with HTI Auth."
+  "Login with an HTI Sign-In ID token."
   [:as {{:keys [token]} :body, :as request}]
   {token su/NonBlankString}
+  (hti-sign-in! request token (fn [{session-uuid :id}] {:id (str session-uuid)})))
 
-  ;; Verify the token is valid with HTI Auth
-  (if throttling-disabled?
-    (hti/do-hti-auth request)
-    (http-401-on-error
-     (throttle/with-throttling [(login-throttlers :ip-address) (request.u/ip-address request)]
-       (let [user (hti/do-hti-auth request)
-             {session-uuid :id, :as session} (create-session! :sso user (request.u/device-info request))
-             response {:id (str session-uuid)}
-             user (db/select-one [User :id :is_active], :email (:email user))]
-         (if (and user (:is_active user))
-           (mw.session/set-session-cookies request response session (t/zoned-date-time (t/zone-id "GMT")))
-           (throw (ex-info (str disabled-account-message)
-                           {:status-code 401
-                            :errors      {:account disabled-account-snippet}}))))))))
+(api/defendpoint GET "/hti_login"
+  "Redirect to the hosted HTI login page for this environment (login-ci.hti.app in dev, login.hti.app in prod).
+  Pass `logout=true` to sign out of the hosted page too."
+  [logout :as request]
+  {logout (s/maybe su/BooleanString)}
+  {:status  302
+   :headers {"Location" (hti/hti-login-url (hti-base-url request) (Boolean/parseBoolean logout))}
+   :body    nil})
+
+(api/defendpoint GET "/hti_auth_session"
+  "Called by the hosted HTI login page after sign-in: create a session from `idToken` and redirect to
+  `signInSuccessUrl`, which must be on this instance."
+  [idToken signInSuccessUrl :as request]
+  {idToken su/NonBlankString, signInSuccessUrl (s/maybe s/Str)}
+  (let [base-url (hti-base-url request)
+        location (if (and signInSuccessUrl
+                          (or (= signInSuccessUrl base-url)
+                              (str/starts-with? signInSuccessUrl (str base-url "/"))))
+                   signInSuccessUrl
+                   (str base-url "/"))]
+    (hti-sign-in! request idToken (constantly {:status 302, :headers {"Location" location}, :body nil}))))
 
 (defn- +log-all-request-failures [handler]
   (fn [request respond raise]

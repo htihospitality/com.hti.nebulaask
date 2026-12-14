@@ -119,7 +119,8 @@
                                       (snowplow-test/pop-event-data-and-user-id!))))
                 (is (mt/received-email-body?
                      email
-                     (re-pattern (str invitor-first-name " could use your help setting up Metabase.*"))))))))))
+                     (re-pattern (str invitor-first-name " could use your help setting up "
+                                      (public-settings/application-name) ".*"))))))))))
 
     (testing "No second user is created if email is not set up"
       (mt/with-temporary-setting-values [email-smtp-host nil]

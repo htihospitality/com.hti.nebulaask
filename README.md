@@ -32,6 +32,49 @@ Take a [tour of Metabase](https://www.metabase.com/learn/getting-started/tour-of
 
 Metabase can be run just about anywhere. Check out our [Installation Guides](https://www.metabase.com/docs/latest/operations-guide/installing-metabase.html).
 
+### HTI private dependencies
+
+`com.hti/hti-auth-server-2` comes from Google Artifact Registry
+(`europe-west1-maven.pkg.dev/hti-build/hti-maven`, repo id `artifact-registry` in `deps.edn`).
+The Maven settings with the `artifact-registry` credentials are stored in Google Secret Manager as
+`maven-settings`. Download them to `~/.m2/settings.xml` (this overwrites any existing file, so back
+it up or merge by hand if you already have one):
+
+```bash
+gcloud secrets versions access latest --secret=maven-settings --project=1006690200145 > ~/.m2/settings.xml
+clojure -M:run
+```
+
+### HTI Auth environments
+
+Sign-in goes through the hosted HTI login page. The server picks the Google Identity Platform project from the
+`env` system property, which defaults from Metabase's run mode:
+
+| How it runs | `env` | Project | Login page |
+| --- | --- | --- | --- |
+| `clojure -M:run`, `-A:dev`, tests (dev/test run mode) | `dev` | `nebulaone-ci` | `login-ci.hti.app` |
+| Released jar (prod run mode) | `prod` | `nebulaone` | `login.hti.app` |
+
+Pass `-Denv=prod|qa|dev` to override it. The `app` id sent to the login page defaults to `nebulaask`
+(override with `MB_HTI_AUTH_APP`).
+
+### Running the backend tests
+
+Pulse and email rendering use the static visualization bundle, so build it once before running the backend tests
+(and again after frontend changes to static viz):
+
+```bash
+yarn build-static-viz
+clojure -X:dev:test
+```
+
+Without it, `metabase.pulse.render.body-test` fails with `Javascript resource not found:
+frontend_client/app/dist/lib-static-viz.bundle.js`, and the pulse/alert email tests come up one image short (the
+email icon is rendered with the same bundle).
+
+Tests that check email text use `(public-settings/application-name)` rather than a hard-coded "Metabase", because
+this fork defaults the application name to AskNebula.
+
 ## Contributing
 
 To get started with a development installation of the Metabase, check out our [Developers Guide](https://www.metabase.com/docs/latest/developers-guide/start).

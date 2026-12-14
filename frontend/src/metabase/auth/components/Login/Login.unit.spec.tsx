@@ -1,66 +1,41 @@
-import React, { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import React from "react";
+import { render } from "@testing-library/react";
 import Login from "./Login";
 import { AuthProvider } from "../../types";
 
 describe("Login", () => {
-  it("should render a list of auth providers", () => {
-    const providers = [
-      getAuthProvider({ name: "password", Panel: AuthPanelMock }),
-      getAuthProvider({ name: "google" }),
-    ];
+  const originalLocation = window.location;
+  let replace: jest.Mock;
 
-    render(<Login providers={providers} />);
-
-    expect(screen.getAllByRole("link")).toHaveLength(2);
+  beforeEach(() => {
+    replace = jest.fn();
+    // jsdom's window.location can't be spied on directly, so swap it for a stub
+    delete (window as any).location;
+    (window as any).location = { ...originalLocation, replace };
   });
 
-  it("should render the panel of the selected provider", () => {
-    const providers = [
-      getAuthProvider({ name: "password", Panel: AuthPanelMock }),
-      getAuthProvider({ name: "google" }),
-    ];
-
-    render(<Login providers={providers} providerName="password" />);
-
-    expect(screen.getByRole("button")).toBeInTheDocument();
+  afterEach(() => {
+    (window as any).location = originalLocation;
   });
 
-  it("should implicitly select the only provider with a panel", () => {
-    const providers = [
-      getAuthProvider({ name: "password", Panel: AuthPanelMock }),
-    ];
+  it("should redirect to the hosted HTI login page", () => {
+    render(<Login providers={[]} />);
 
-    render(<Login providers={providers} />);
-
-    expect(screen.getByRole("button")).toBeInTheDocument();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("api/session/hti_login");
   });
 
-  it("should not implicitly select the only provider without a panel", () => {
-    const providers = [getAuthProvider({ name: "google" })];
+  it("should redirect even when other auth providers are configured", () => {
+    const providers: AuthProvider[] = [
+      { name: "password", Button: () => null, Panel: () => null },
+      { name: "google", Button: () => null },
+    ];
 
-    render(<Login providers={providers} />);
+    const { container } = render(
+      <Login providers={providers} providerName="password" />,
+    );
 
-    expect(screen.getByRole("link")).toBeInTheDocument();
+    expect(replace).toHaveBeenCalledWith("api/session/hti_login");
+    expect(container.childElementCount).toBe(0);
   });
 });
-
-const getAuthProvider = (opts?: Partial<AuthProvider>): AuthProvider => ({
-  name: "password",
-  Button: AuthButtonMock,
-  ...opts,
-});
-
-const AuthButtonMock = () => <a href="/">Sign in</a>;
-
-const AuthPanelMock = () => <button>Sign in</button>;
-
-interface AuthLayoutMockProps {
-  children?: ReactNode;
-}
-
-const AuthLayoutMock = ({ children }: AuthLayoutMockProps) => {
-  return <div>{children}</div>;
-};
-
-jest.mock("../../containers/AuthLayout", () => AuthLayoutMock);

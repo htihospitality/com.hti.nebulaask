@@ -3,13 +3,14 @@
             [clojure.test :refer :all]
             [metabase.email-test :as et]
             [metabase.email.messages :as messages]
+            [metabase.public-settings :as public-settings]
             [metabase.test.util :as tu])
   (:import java.io.IOException))
 
 (deftest new-user-email
   (is (= [{:from    "notifications@metabase.com",
            :to      ["test@test.com"],
-           :subject "You're invited to join Metabase Test's Metabase",
+           :subject (str "You're invited to join Metabase Test's " (public-settings/application-name)),
            :body    [{:type "text/html; charset=utf-8"}]}]
          (tu/with-temporary-setting-values [site-name "Metabase Test"]
            (et/with-fake-inbox
@@ -26,7 +27,7 @@
       (messages/send-password-reset-email! "test@test.com" false "http://localhost/some/url" true)
       (is (= [{:from    "notifications@metabase.com",
                :to      ["test@test.com"],
-               :subject "[Metabase] Password Reset Request",
+               :subject (format "[%s] Password Reset Request" (public-settings/application-name)),
                :body    [{:type "text/html; charset=utf-8"}]}]
              (-> (@et/inbox "test@test.com")
                  (update-in [0 :body 0] dissoc :content))))))
